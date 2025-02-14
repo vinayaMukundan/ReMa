@@ -1,9 +1,8 @@
 # Import
 import numpy as np
 import pandas as pd
-import Scripts.DataAccess as da
-import Scripts.Arch as Arch
-from Scripts.Config import DIR_RAW_DATA, DIR_PREPROC_DATA, DIR_LOGS
+import ResearchMap.code.DataAccess as da
+from ResearchMap.code.Config import DIR_RAW_DATA, DIR_PREPROC_DATA, DIR_LOGS
 from langdetect import detect_langs
 import json
 import re

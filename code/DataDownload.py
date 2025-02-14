@@ -2,8 +2,8 @@
 import time
 import pandas as pd
 import requests
-from Scripts.Config import DIR_API_KEYS, DIR_RAW_DATA, DIR_LOGS, create_query_directories
-from Scripts.Logic import PreProcessData,InsertPapers
+from ResearchMap.code.Config import DIR_API_KEYS, DIR_RAW_DATA, DIR_LOGS, create_query_directories
+from ResearchMap.code.Logic import PreProcessData
 
 def ImportDataFromAPI():
     # Semantic Scholar API key
@@ -71,4 +71,4 @@ def ImportDataFromAPI():
     # df.to_pickle(DIR_RAW_DATA + fn)
     PreProcessData(df)
 
-#ImportDataFromAPI()
+ImportDataFromAPI()

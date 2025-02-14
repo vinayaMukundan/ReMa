@@ -2,7 +2,7 @@ from flask import Flask, jsonify, request
 import logging
 
 # Import your existing methods
-from Scripts.Logic import GetCoOrdinates, GetPaperDetails
+from ResearchMap.code.Logic import GetCoOrdinates, GetPaperDetails
 
 app = Flask(__name__)
 
