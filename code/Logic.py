@@ -1,8 +1,8 @@
 # Import
 import numpy as np
 import pandas as pd
-import ResearchMap.code.DataAccess as da
-from ResearchMap.code.Config import DIR_RAW_DATA, DIR_PREPROC_DATA, DIR_LOGS
+import DataAccess as da
+from Config import DIR_RAW_DATA, DIR_PREPROC_DATA, DIR_LOGS
 from langdetect import detect_langs
 import json
 import re
@@ -201,7 +201,7 @@ def GetCoOrdinates():
 
 def GetEmbeddings():
     tables = ["PAPER"]
-    columns = ["G_PAPER", "V_EMBED"]
+    columns = ["G_PAPER", "T_ABSTRACT", "V_EMBED"]
     join_column = None
     filters = None
     df = da.GetData(tables, columns, join_column, filters)
@@ -209,7 +209,7 @@ def GetEmbeddings():
 
 def GetNewAbstracts():
     tables = ["PAPER"]
-    columns = ["G_PAPER", "T_ABSTRACT"]
+    columns = ["G_PAPER", "T_TITLE", "T_ABSTRACT"]
     join_column = None
     filters = {"V_EMBED": "IS NULL"}
     df = da.GetData(tables, columns, join_column, filters)

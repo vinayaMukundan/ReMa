@@ -2,8 +2,8 @@
 import time
 import pandas as pd
 import requests
-from ResearchMap.code.Config import DIR_API_KEYS, DIR_RAW_DATA, DIR_LOGS, create_query_directories
-from ResearchMap.code.Logic import PreProcessData
+from Config import DIR_API_KEYS, DIR_RAW_DATA, DIR_LOGS, create_query_directories
+from Logic import PreProcessData
 
 def ImportDataFromAPI():
     # Semantic Scholar API key
