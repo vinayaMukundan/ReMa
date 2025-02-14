@@ -201,7 +201,7 @@ def GetCoOrdinates():
 
 def GetEmbeddings():
     tables = ["PAPER"]
-    columns = ["G_PAPER", "V_EMBED"]
+    columns = ["G_PAPER", "T_ABSTRACT", "V_EMBED"]
     join_column = None
     filters = None
     df = da.GetData(tables, columns, join_column, filters)
@@ -209,7 +209,7 @@ def GetEmbeddings():
 
 def GetNewAbstracts():
     tables = ["PAPER"]
-    columns = ["G_PAPER", "T_ABSTRACT"]
+    columns = ["G_PAPER", "T_TITLE", "T_ABSTRACT"]
     join_column = None
     filters = {"V_EMBED": "IS NULL"}
     df = da.GetData(tables, columns, join_column, filters)
