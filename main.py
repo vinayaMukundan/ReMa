@@ -1,16 +1,41 @@
-# This is a sample Python script.
+from code.data_loading import load_data
+from code.umap_hdbsc import perform_clustering
+from code.store_2d_embeddings import upload_embeddings
+from code.ReRanking import perform_topic_modelling
+from code.llm_labels import perform_labelling
+from code.store_cluster import upload_cluster
+from code.visualization import visualize_clusters
 
-# Press ⌃R to execute it or replace it with your code.
-# Press Double ⇧ to search everywhere for classes, files, tool windows, actions, and settings.
+def main():
+    # Step 1: Load data
+    embedding_model, embeddings, titles, abstracts, paper_id = load_data()
+    print("Loading data...DONE")
+    print("no. of embeddings:", len(embeddings))
+
+    # Step 2: UMAP ^ HDBSCAN
+    hdbscan_model, umap_model, reduced_embeddings = perform_clustering(embeddings)
+    print("Clustering...DONE")
+
+    # Step 3: embeddings ->DB
+    upload_embeddings(embeddings, paper_id)
+    print("Uploading (embeddings)...DONE")
+
+    # Step 4: Perform topic modelling
+    topic_model = perform_topic_modelling(abstracts, embeddings, embedding_model, umap_model, hdbscan_model)
+    print("ReRanking...DONE")
+
+    # Step 5: Generate labels using llm
+    topic_model = perform_labelling(topic_model, abstracts)
+    print("Labelling...DONE")
+
+    # Step 6: Generate labels using llm
+    upload_cluster(topic_model, paper_id, embeddings)
+    print("Uploading (clusters)...DONE")
+
+    # Step 7: Visualize results
+    visualize_clusters(topic_model, titles, reduced_embeddings)
+    print("Visualizing...DONE")
 
 
-def print_hi(name):
-    # Use a breakpoint in the code line below to debug your script.
-    print(f'Hi, {name}')  # Press ⌘F8 to toggle the breakpoint.
-
-
-# Press the green button in the gutter to run the script.
-if __name__ == '__main__':
-    print_hi('PyCharm')
-
-# See PyCharm help at https://www.jetbrains.com/help/pycharm/
+if __name__ == "__main__":
+    main()

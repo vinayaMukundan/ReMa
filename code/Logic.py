@@ -1,8 +1,8 @@
 # Import
 import numpy as np
 import pandas as pd
-import DataAccess as da
-from Config import DIR_RAW_DATA, DIR_PREPROC_DATA, DIR_LOGS
+import code.DataAccess as da
+from code.Config import DIR_RAW_DATA, DIR_PREPROC_DATA, DIR_LOGS
 from langdetect import detect_langs
 import json
 import re
@@ -260,16 +260,18 @@ def RefreshClusterData(df):
             "columns": [
                 "G_CLUSTER",
                 "D_LAST_UPDT",
-                "G_TXN_ID"
+                "G_TXN_ID",
+                "P_COORD"
             ],
             "values": [
                 row['clusterID'],
                 time.ctime(),
-                'DUMMYid'
+                'DUMMYid',
+                f"ST_SetSRID(ST_MakePoint({row['CoOrdinates'][0]}, {row['CoOrdinates'][1]}), 4326)"
             ],
             "where": {
                 "G_PAPER": row['paperId'],
-                "B_DEL": false
+                "B_DEL": False
             }
         }
         da.UpdateTable(data)
@@ -329,7 +331,7 @@ def UpdateCoOrdinates(df):
             ],
             "where": {
                 "G_PAPER": row['paperId'],
-                "B_DEL": false
+                "B_DEL": False
             }
         }
         da.UpdateTable(data)
