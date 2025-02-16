@@ -15,52 +15,50 @@ def generate_cluster_id():
             generated_cluster_ids.add(cluster_id)
             return cluster_id
 
-def upload_cluster(topic_model, paper_id, embeddings):
+
+def upload_cluster(topic_model, paper_ids, embeddings):
+    """Processes topic clusters, assigns unique IDs, and stores document associations."""
 
     cluster_info = topic_model.get_topic_info()
-    # Get document-to-cluster mappings
-    document_info = topic_model.get_document_info(paper_id)
+    document_info = topic_model.get_document_info(paper_ids)
 
-    # We reduce the input embeddings from 384 dimenions to 2 dimenions
-    umap_model = UMAP(
-        n_components=2, min_dist=0.0, metric='cosine', random_state=42
-    )
-
+    # Reduce embeddings from 384 to 2 dimensions using UMAP
+    umap_model = UMAP(n_components=2, min_dist=0.0, metric='cosine', random_state=42)
     reduced_embeddings = umap_model.fit_transform(embeddings)
 
-    # Initialize cluster data structure
+    # Initialize cluster metadata dictionary
     cluster_map = {}
 
-    # Iterate over clusters to initialize metadata
+    # Assign unique cluster IDs and metadata
     for _, cluster in cluster_info.iterrows():
         clusterID = generate_cluster_id()
         cluster_map[cluster['Topic']] = {
             "clusterID": clusterID,
             "keywords": cluster['Representation'],
             "generatedName": cluster['Name'],
-            "paperIds": []  # Store associated paper IDs
+            "paperIds": []  # Will store associated paper IDs
         }
 
-    # Assign paper IDs to their respective clusters
+    # Map each document to its corresponding cluster
     for idx, row in document_info.iterrows():
         topic = row['Topic']
         if topic in cluster_map:
-            cluster_map[topic]["paperIds"].append(row['Document'])  # Associate paper ID
+            cluster_map[topic]["paperIds"].append((row['Document'], idx))  # Store paper ID with index
 
-    # Prepare DataFrame
+    # Prepare DataFrame with correct coordinates
     rows = []
     for topic, data in cluster_map.items():
-        for paper_id in data["paperIds"]:
+        for paper_id, idx in data["paperIds"]:
             rows.append({
-                    "paperId": paper_id,
-                    "clusterID": data["clusterID"],
-                    "keywords": data["keywords"],
-                    "generatedName": data["generatedName"],
-                    "CoOrdinates": reduced_embeddings[paper_id.index(paper_id)].tolist()
+                "paperId": paper_id,
+                "clusterID": data["clusterID"],
+                "keywords": data["keywords"],
+                "generatedName": data["generatedName"],
+                "CoOrdinates": reduced_embeddings[idx].tolist()  # Correct coordinate mapping
             })
 
     df = pd.DataFrame(rows)
 
-    # Upload data
+    # Upload processed data
     Logic.RefreshClusterData(df)
     print("Cluster data uploaded successfully!")
