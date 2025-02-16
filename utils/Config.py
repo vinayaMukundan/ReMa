@@ -15,7 +15,7 @@ DIR_NLTK_DATA = DIR_DATA + 'nltk_data/'
 DIR_API_KEYS = DIR_FOLDER + 'api_keys/'
 
 # Code
-DIR_CODE = DIR_FOLDER + 'code/'
+DIR_CODE = DIR_FOLDER + 'utils/'
 DIR_UTILS = DIR_CODE + 'utils/'
 
 # Results

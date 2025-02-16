@@ -1,6 +1,6 @@
 import pandas as pd
 from umap import UMAP
-from code import Logic
+from utils import Logic
 
 def upload_embeddings(embeddings, paper_id):
     # We reduce the input embeddings from 384 dimenions to 2 dimenions
@@ -16,4 +16,4 @@ def upload_embeddings(embeddings, paper_id):
     # Call the function to upload
     Logic.UpdateEmbeddingData(df)
 
-    print("Embeddings uploaded successfully to database!")
+    print("Embeddings(384) uploaded successfully to database!")

@@ -1,10 +1,10 @@
-from code.data_loading import load_data
-from code.umap_hdbsc import perform_clustering
-from code.store_2d_embeddings import upload_embeddings
-from code.ReRanking import perform_topic_modelling
-from code.llm_labels import perform_labelling
-from code.store_cluster import upload_cluster
-from code.visualization import visualize_clusters
+from utils.data_loading import load_data
+from utils.umap_hdbsc import perform_clustering
+from utils.store_2d_embeddings import upload_embeddings
+from utils.ReRanking import perform_topic_modelling
+from utils.llm_labels import perform_labelling
+from utils.store_cluster import upload_cluster
+from utils.visualization import visualize_clusters
 
 def main():
     # Step 1: Load data

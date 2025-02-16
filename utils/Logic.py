@@ -1,8 +1,8 @@
 # Import
 import numpy as np
 import pandas as pd
-import code.DataAccess as da
-from code.Config import DIR_RAW_DATA, DIR_PREPROC_DATA, DIR_LOGS
+import utils.DataAccess as da
+from utils.Config import DIR_RAW_DATA, DIR_PREPROC_DATA, DIR_LOGS
 from langdetect import detect_langs
 import json
 import re
@@ -201,7 +201,7 @@ def GetCoOrdinates():
 
 def GetEmbeddings():
     tables = ["PAPER"]
-    columns = ["G_PAPER", "T_ABSTRACT", "V_EMBED"]
+    columns = ["G_PAPER", "T_TITLE", "T_ABSTRACT", "V_EMBED"]
     join_column = None
     filters = None
     df = da.GetData(tables, columns, join_column, filters)
@@ -267,7 +267,7 @@ def RefreshClusterData(df):
                 row['clusterID'],
                 time.ctime(),
                 'DUMMYid',
-                f"ST_SetSRID(ST_MakePoint({row['CoOrdinates'][0]}, {row['CoOrdinates'][1]}), 4326)"
+                (row['CoOrdinates'][0], row['CoOrdinates'][1])  # Pass as a tuple (x, y)
             ],
             "where": {
                 "G_PAPER": row['paperId'],
@@ -284,7 +284,7 @@ def RefreshClusterData(df):
             ],
             "values": [
                 row['clusterID'],
-                row['keywords'],
+                None,
                 row['generatedName'],
                 time.ctime(),
                 False,

@@ -1,6 +1,7 @@
 import psycopg2
 from psycopg2 import sql
-from code.Arch import ConnectDB_RUN
+from psycopg2 import extras
+from utils.Arch import ConnectDB_RUN
 import pandas as pd
 from psycopg2.extras import json
 from typing import List, Dict, Optional
@@ -79,12 +80,16 @@ def UpdateTable(data):
         else:
             where_clause = None
 
-        # Handle vector, JSON, and array inputs
+        # Handle vector, JSON, array, and POINT inputs
         for i, col in enumerate(data["columns"]):
             if col.startswith("V_"):  # Vector column
                 values[i] = psycopg2.extras.Json(values[i])
             elif col.startswith("J_"):  # JSON column
                 values[i] = psycopg2.extras.Json(values[i])
+            elif col.startswith("P_"):  # POINT column
+                # Ensure the POINT value is a string in the format "(x, y)"
+                if isinstance(values[i], (tuple, list)):
+                    values[i] = f"({values[i][0]}, {values[i][1]})"
             elif isinstance(values[i], (list, tuple)):  # Array column
                 values[i] = psycopg2.extras.Array(values[i])
 
@@ -101,6 +106,7 @@ def UpdateTable(data):
     except Exception as e:
         if conn:
             conn.rollback()
+        print(f"Error: {e}")
 
     finally:
         if cursor:
@@ -268,7 +274,7 @@ def GetData(
             if col.startswith("J_"):  # JSONB columns
                 df[col] = df[col].apply(json_parse)
             elif col.startswith("V_"):  # Vector columns
-                df[col] = df[col].apply(lambda x: list(map(float, x.strip('{}').split(','))) if x else [])
+                df[col] = df[col].apply(lambda x: list(map(float, x.strip('[]').split(','))) if x else [])
             elif col.startswith("P_"):  # Point columns
                 df[col] = df[col].apply(lambda x: tuple(map(float, x.strip('()').split(','))) if x else None)
 
