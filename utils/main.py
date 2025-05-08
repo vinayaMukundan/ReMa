@@ -21,7 +21,7 @@ def main():
     print("Uploading (embeddings)...DONE")
 
     # Step 4: Perform topic modelling
-    topic_model = perform_topic_modelling(abstracts, embeddings, embedding_model, umap_model, hdbscan_model)
+    topic_model = perform_topic_modelling(abstracts, reduced_embeddings, embedding_model, umap_model, hdbscan_model)
     print("ReRanking...DONE")
 
     # Step 5: Generate labels using llm
@@ -33,7 +33,7 @@ def main():
     print("Uploading (clusters)...DONE")
 
     # Step 7: Visualize results
-    visualize_clusters(topic_model, titles, reduced_embeddings)
+    # visualize_clusters(topic_model, titles, reduced_embeddings)
     print("Visualizing...DONE")
 
 

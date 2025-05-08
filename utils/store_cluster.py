@@ -15,6 +15,17 @@ def generate_cluster_id():
             generated_cluster_ids.add(cluster_id)
             return cluster_id
 
+def clean_topic_labels(label):
+    # Remove leading topic ID and trailing underscores
+    if '_' in label:
+        # Remove numeric prefix
+        label = label.split('_', 1)[-1]
+        # Remove trailing underscores
+        label = label.strip('_').strip()
+        # Capitalize first letter
+        label = label[0].upper() + label[1:] if label else label
+    return label
+
 
 def upload_cluster(topic_model, paper_ids, embeddings):
     """Processes topic clusters, assigns unique IDs, and stores document associations."""
@@ -35,7 +46,7 @@ def upload_cluster(topic_model, paper_ids, embeddings):
         cluster_map[cluster['Topic']] = {
             "clusterID": clusterID,
             "keywords": cluster['Representation'],
-            "generatedName": cluster['Name'],
+            "generatedName": clean_topic_labels(cluster['Name']),
             "paperIds": []  # Will store associated paper IDs
         }
 

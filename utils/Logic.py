@@ -1,12 +1,13 @@
 # Import
 import numpy as np
 import pandas as pd
-import utils.DataAccess as da
-from utils.Config import DIR_RAW_DATA, DIR_PREPROC_DATA, DIR_LOGS
+import DataAccess as da
+from Config import DIR_RAW_DATA, DIR_PREPROC_DATA, DIR_LOGS
 from langdetect import detect_langs
 import json
 import re
 import time
+
 
 def resolve_ambiguous_caps(input_list):
     """
@@ -26,12 +27,14 @@ def resolve_ambiguous_caps(input_list):
 
     return resolved_list
 
+
 def mask_docs_pattern(docs, pattern):
     pattern = re.compile(pattern, re.IGNORECASE)
     mask = [bool(pattern.search(doc)) for doc in docs]
     mask = np.array(mask)
 
     return mask
+
 
 def mask_non_eng_docs(docs, threshold=0.9):
     """
@@ -58,6 +61,7 @@ def mask_non_eng_docs(docs, threshold=0.9):
     mask = [p < threshold for p in probs_eng]
 
     return mask
+
 
 def PreProcessData(df):
     # Query
@@ -185,7 +189,24 @@ def PreProcessData(df):
 
 def GetPaperDetails(paperID):
     tables = ["PAPER"]
-    columns = ["G_PAPER", "T_URL", "N_YEAR", "D_PUB","T_VENUE","T_TITLE","T_ABSTRACT","N_CITN","T_PUBTYP","J_FOS","J_AUTHOR","J_JOURNAL","G_CLUSTER","P_COORD[0] AS X_COORD","P_COORD[1] AS Y_COORD"]
+    columns = [
+        "G_PAPER",
+        "T_URL",
+        "N_YEAR",
+        "D_PUB",
+        "T_VENUE",
+        "T_TITLE",
+        "T_ABSTRACT",
+        "N_CITN",
+        "T_PUBTYP",
+        "J_FOS",
+        "(SELECT string_agg(author->>'name', '; ') FROM jsonb_array_elements(\"J_AUTHOR\") AS author) AS J_AUTHOR",
+        #"J_AUTHOR",
+        "J_JOURNAL",
+        "G_CLUSTER",
+        "P_COORD[0] AS X_COORD",
+        "P_COORD[1] AS Y_COORD"
+    ]
     join_column = None
     filters = {"G_PAPER": paperID}
     df = da.GetData(tables, columns, join_column, filters)
@@ -193,15 +214,15 @@ def GetPaperDetails(paperID):
 
 def GetCoOrdinates():
     tables = ["PAPER", "CLUSTER"]
-    columns = ["G_PAPER", "T_TITLE", "P_COORD[0] AS X_COORD","P_COORD[1] AS Y_COORD", "T_GEN_NM"]
+    columns = ["G_PAPER", "T_TITLE", "P_COORD[0] AS X_COORD", "P_COORD[1] AS Y_COORD", "T_GEN_NM"]
     join_column = "G_CLUSTER"
-    filters = {"P_COORD": "IS NOT NULL", "V_EMBED": "IS NOT NULL"}
+    filters = {"P_COORD": "IS NOT NULL", "V_ABSTRACT": "IS NOT NULL"}
     df = da.GetData(tables, columns, join_column, filters)
     return df
 
 def GetEmbeddings():
     tables = ["PAPER"]
-    columns = ["G_PAPER", "T_TITLE", "T_ABSTRACT", "V_EMBED"]
+    columns = ["G_PAPER", "T_TITLE", "T_ABSTRACT", "V_ABSTRACT"]
     join_column = None
     filters = None
     df = da.GetData(tables, columns, join_column, filters)
@@ -211,7 +232,7 @@ def GetNewAbstracts():
     tables = ["PAPER"]
     columns = ["G_PAPER", "T_TITLE", "T_ABSTRACT"]
     join_column = None
-    filters = {"V_EMBED": "IS NULL"}
+    filters = {"V_ABSTRACT": "IS NULL"}
     df = da.GetData(tables, columns, join_column, filters)
     return df
 
@@ -299,12 +320,14 @@ def UpdateEmbeddingData(df):
         data = {
             "table": "PAPER",
             "columns": [
-                "V_EMBED",
+                "V_ABSTRACT",
+                #"V_TITLE",
                 "D_LAST_UPDT",
                 "G_TXN_ID"
             ],
             "values": [
-                row['embedding'],
+                row['abstractVector'],
+                #row['titleVector'],
                 time.ctime(),
                 'DUMMYid'
             ],
@@ -325,7 +348,8 @@ def UpdateCoOrdinates(df):
                 "G_TXN_ID"
             ],
             "values": [
-                f"ST_SetSRID(ST_MakePoint({row['CoOrdinates'][0]}, {row['CoOrdinates'][1]}), 4326)",  # Formatted POINT geometry
+                f"ST_SetSRID(ST_MakePoint({row['CoOrdinates'][0]}, {row['CoOrdinates'][1]}), 4326)",
+                # Formatted POINT geometry
                 time.ctime(),
                 'DUMMYid'
             ],
@@ -335,3 +359,38 @@ def UpdateCoOrdinates(df):
             }
         }
         da.UpdateTable(data)
+
+def KeywordSearch(searchInput):
+    if searchInput.submit:
+        df = da.GetData(
+            tables=["PAPER"],
+            columns=["G_PAPER", "T_TITLE", "T_VENUE", "N_YEAR", "T_URL"],
+            search_query=searchInput.keyword,
+            filters={"B_DEL": "False"},
+            order_by={"rank": "DESC"},
+            limit=None)
+    else:
+        df = da.GetData(
+            tables=["PAPER"],
+            columns=["G_PAPER", "T_TITLE"],
+            search_query=searchInput.keyword,
+            filters={"B_DEL": "False"},
+            order_by={"rank": "DESC"},
+            limit=10)
+
+    return df
+
+def VectorSearch(searchInput):
+    pass
+
+def HybridSearch(searchInput):
+    pass
+
+def SearchPapersByKeyword(searchInput):
+    if (searchInput.searchMode == 'H'):
+        result = HybridSearch(searchInput)
+    elif (searchInput.searchMode == 'V'):
+        result = VectorSearch(searchInput)
+    else:
+        result = KeywordSearch(searchInput)
+    return result

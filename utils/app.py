@@ -1,9 +1,10 @@
 from flask import Flask, jsonify, request
 from flask_cors import CORS
 import logging
+import Logic
 
 # Import your existing methods
-from utils.Logic import GetCoOrdinates, GetPaperDetails
+from Logic import GetCoOrdinates, GetPaperDetails
 
 app = Flask(__name__)
 CORS(app)  # Enable CORS for the entire app
@@ -11,6 +12,13 @@ CORS(app)  # Enable CORS for the entire app
 # Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+# Define the SearchInputObject class
+class SearchInputObject:
+    def __init__(self, searchMode, keyword, submit):
+        self.searchMode = searchMode
+        self.keyword = keyword
+        self.submit = submit
 
 # Key mapping dictionary
 key_mapping = {
@@ -47,7 +55,6 @@ def transform_keys(data, mapping):
         transformed_data.append(transformed_item)
     return transformed_data
 
-
 @app.route('/api/coordinates', methods=['GET'])
 def get_coordinates():
     try:
@@ -62,7 +69,6 @@ def get_coordinates():
         logger.error(f"Error fetching coordinates: {e}")
         return jsonify({"error": str(e)}), 500
 
-
 @app.route('/api/paper-details', methods=['GET'])
 def get_paper_details():
     try:
@@ -73,6 +79,35 @@ def get_paper_details():
 
         # Call the GetPaperDetails method
         json_response = GetPaperDetails(paper_id)
+
+        # Transform keys in the response
+        transformed_response = transform_keys(json_response, key_mapping)
+
+        return jsonify(transformed_response), 200
+    except Exception as e:
+        logger.error(f"Error fetching paper details: {e}")
+        return jsonify({"error": str(e)}), 500
+
+@app.route('/api/search', methods=['POST'])
+def SearchPapersByKeyword():
+    try:
+        # Get the JSON data sent in the request
+        data = request.get_json()
+
+        # Ensure the input data contains all required fields
+        if not all(key in data for key in ['searchMode', 'keyword', 'submit']):
+            return jsonify({'message': 'Missing required fields'}), 400
+
+        # Create the SearchInputObject from the incoming JSON data
+        search_input = SearchInputObject(
+            searchMode=data['searchMode'],
+            keyword=data['keyword'],
+            submit=data['submit']
+        )
+
+        # Process the search with the provided input (example placeholder)
+        # Call the GetPaperDetails method
+        json_response = Logic.SearchPapersByKeyword(search_input)
 
         # Transform keys in the response
         transformed_response = transform_keys(json_response, key_mapping)
