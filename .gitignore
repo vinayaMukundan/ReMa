@@ -13,4 +13,4 @@ env/
 ResearchMap/front end/node_modules/
 
 # Ignore Babel and frontend cache
-front end/node_modules/.cache/
+front_end/node_modules/.cache/

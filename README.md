@@ -85,7 +85,7 @@ Follow these OS-agnostic instructions for Windows or Mac to set up the required 
 ### Steps:
 1. **Navigate to the frontend directory:**  
    ```sh
-   cd front\end/
+   cd front_end
    ```
 2. **Install npm modules:**  
    ```sh
