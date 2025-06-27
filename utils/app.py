@@ -4,7 +4,7 @@ import logging
 import Logic
 
 # Import your existing methods
-from Logic import GetCoOrdinates, GetPaperDetails
+from Logic import GetCoOrdinates, GetPaperDetails, GetFilteredPapers
 
 app = Flask(__name__)
 CORS(app)  # Enable CORS for the entire app
@@ -58,13 +58,38 @@ def transform_keys(data, mapping):
 @app.route('/api/coordinates', methods=['GET'])
 def get_coordinates():
     try:
-        logger.info("Fetching coordinates data")
+        #logger.info("Fetching coordinates data")
         json_response = GetCoOrdinates()
 
         # Transform keys in the response
         transformed_response = transform_keys(json_response, key_mapping)
 
         return jsonify(transformed_response), 200
+    except Exception as e:
+        logger.error(f"Error fetching coordinates: {e}")
+        return jsonify({"error": str(e)}), 500
+
+@app.route('/api/paper/filtered-papers', methods=['POST'])
+def get_filtered_papers():
+    try:
+        # Get paper IDs from request body
+        data = request.get_json()
+        paperIDs = data.get('paper_ids', [])
+
+        # Validate input
+        if not paperIDs:
+            return jsonify({"error": "No paper_ids provided"}), 400
+        try:
+            #logger.info("Fetching coordinates data")
+            json_response = GetFilteredPapers(paperIDs)
+
+            # Transform keys in the response
+            transformed_response = transform_keys(json_response, key_mapping)
+
+            return jsonify(transformed_response), 200
+        except Exception as e:
+            logger.error(f"Error fetching coordinates: {e}")
+            return jsonify({"error": str(e)}), 500
     except Exception as e:
         logger.error(f"Error fetching coordinates: {e}")
         return jsonify({"error": str(e)}), 500
@@ -116,7 +141,6 @@ def SearchPapersByKeyword():
     except Exception as e:
         logger.error(f"Error fetching paper details: {e}")
         return jsonify({"error": str(e)}), 500
-
 
 # Run the Flask app
 if __name__ == '__main__':

@@ -1,10 +1,11 @@
 import psycopg2
-from psycopg2 import sql
-from psycopg2 import extras
+from psycopg2 import sql, extras
+from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT, AsIs
+from psycopg2.extras import json, execute_values
 from Arch import ConnectDB_RUN
 import pandas as pd
-from psycopg2.extras import json
-from typing import List, Dict, Optional
+from typing import Dict, Any, List, Union, Tuple, Optional
+from datetime import datetime, date
 
 def json_parse(x):
     """
@@ -23,28 +24,65 @@ def json_parse(x):
             return [x] if x else []
     return [] if pd.isna(x) else [x]
 
-def InsertIntoTable(data):
+def handle_special_value(val: Any) -> Any:
+    """Convert Python types to PostgreSQL-compatible types"""
+    if isinstance(val, (list, tuple)):
+        return extras.Json(val) if isinstance(val, list) and any(isinstance(x, dict) for x in val) else val
+    elif isinstance(val, dict):
+        return extras.Json(val)
+    elif isinstance(val, (date, datetime)):
+        return val.isoformat() if not isinstance(val, (str,)) else val
+    return val
+
+def InsertIntoTable(data: dict, conflict_column: str = None) -> None:
+    """
+    Inserts batch or single-row data into a PostgreSQL table using fast and safe batched inserts.
+    Supports optional conflict resolution on a specified column.
+    Expects `data["values"]` to be in row-wise format (i.e., list of tuples/lists).
+    """
     conn = None
+    cursor = None
+    batch_size = 1000
+
     try:
-        # Establishing connection
         conn = ConnectDB_RUN()
         cursor = conn.cursor()
 
-        # Building the SQL query dynamically
-        query = sql.SQL("INSERT INTO {table} ({columns}) VALUES ({values})").format(
+        is_batch = isinstance(data["values"][0], (list, tuple))
+
+        # Build the base INSERT statement
+        insert_query = sql.SQL("INSERT INTO {table} ({columns}) VALUES %s").format(
             table=sql.Identifier(data["table"]),
-            columns=sql.SQL(", ").join(map(sql.Identifier, data["columns"])),
-            values=sql.SQL(", ").join(sql.Placeholder() * len(data["values"]))
+            columns=sql.SQL(', ').join(map(sql.Identifier, data["columns"]))
         )
 
-        cursor.execute(query, data["values"])
+        # Add conflict resolution if specified
+        if conflict_column:
+            insert_query += sql.SQL(" ON CONFLICT ({conflict_col}) DO NOTHING").format(
+                conflict_col=sql.Identifier(conflict_column)
+            )
+
+        def process_row(row):
+            return tuple(
+                None if isinstance(v, str) and v.lower() == 'nat' else v
+                for v in row
+            )
+
+        if not is_batch:
+            # Single row insert
+            row = process_row(data["values"])
+            cursor.execute(insert_query.as_string(conn) % '%s', (row,))
+        else:
+            # Batch insert
+            processed_rows = [process_row(row) for row in data["values"]]
+            execute_values(cursor, insert_query.as_string(conn), processed_rows, page_size=batch_size)
 
         conn.commit()
-        # print("Data inserted successfully.")
 
     except Exception as e:
         if conn:
             conn.rollback()
+        raise e
 
     finally:
         if cursor:
@@ -52,67 +90,85 @@ def InsertIntoTable(data):
         if conn:
             conn.close()
 
-def UpdateTable(data):
+def UpdateTable(data: Union[Dict, List[Dict]], batch_size: int = 1000) -> None:
+    """
+    Update table(s) with the supplied values, supporting both single and batch operations.
+
+    Args:
+        data: Either a single dict or list of dicts containing:
+              - table: Table name
+              - columns: List of column names
+              - values: List of corresponding values
+              - where: Dict {col: value} for WHERE clause
+        batch_size: Max number of updates per batch
+    """
     conn = None
     try:
-        # Establishing connection
         conn = ConnectDB_RUN()
-        cursor = conn.cursor()
+        with conn.cursor() as cursor:
+            if isinstance(data, dict):
+                data_list = [data]
+                single_operation = True
+            else:
+                data_list = data
+                single_operation = False
 
-        # Build SET clause
-        set_clause = ", ".join([f'"{col}" = %s' for col in data["columns"]])
+            for i in range(0, len(data_list), batch_size):
+                batch = data_list[i:i + batch_size]
 
-        # Build WHERE clause
-        where_clause = []
-        values = list(data["values"])
+                # Assume all items in batch share same schema
+                first_item = batch[0]
+                table = first_item["table"]
+                columns = first_item["columns"]
+                where_keys = list(first_item.get("where", {}).keys())
 
-        if "where" in data and data["where"]:
-            for key, value in data["where"].items():
-                if isinstance(value, str) and value.upper() == "IS NULL":
-                    where_clause.append(f'"{key}" IS NULL')
-                elif isinstance(value, str) and value.upper() == "IS NOT NULL":
-                    where_clause.append(f'"{key}" IS NOT NULL')
+                # Build query only once per batch if uniform
+                set_clause = sql.SQL(", ").join(
+                    sql.Identifier(col) + sql.SQL(" = %s")
+                    for col in columns
+                )
+
+                where_conditions = []
+                for key in where_keys:
+                    where_conditions.append(sql.Identifier(key) + sql.SQL(" = %s"))
+
+                where_clause = sql.SQL(" AND ").join(where_conditions)
+                full_query = sql.SQL("UPDATE {} SET {}").format(
+                    sql.Identifier(table),
+                    set_clause
+                )
+                if where_clause:
+                    full_query += sql.SQL(" WHERE ") + where_clause
+
+                # Prepare all parameters at once
+                params_list = []
+                for item in batch:
+                    set_vals = [_process_value(val) for val in item["values"]]
+                    where_vals = [_process_value(val) for key, val in item.get("where", {}).items()]
+                    params_list.append(tuple(set_vals + where_vals))
+
+                # Execute
+                if single_operation:
+                    cursor.execute(full_query, params_list[0])
                 else:
-                    where_clause.append(f'"{key}" = %s')
-                    values.append(value)
+                    extras.execute_batch(cursor, full_query, params_list, page_size=batch_size)
 
-            where_clause = " AND ".join(where_clause)
-        else:
-            where_clause = None
-
-        # Handle vector, JSON, array, and POINT inputs
-        for i, col in enumerate(data["columns"]):
-            if col.startswith("V_"):  # Vector column
-                values[i] = psycopg2.extras.Json(values[i])
-            elif col.startswith("J_"):  # JSON column
-                values[i] = psycopg2.extras.Json(values[i])
-            elif col.startswith("P_"):  # POINT column
-                # Ensure the POINT value is a string in the format "(x, y)"
-                if isinstance(values[i], (tuple, list)):
-                    values[i] = f"({values[i][0]}, {values[i][1]})"
-            elif isinstance(values[i], (list, tuple)):  # Array column
-                values[i] = psycopg2.extras.Array(values[i])
-
-        # Construct the final query
-        query = f'UPDATE "{data["table"]}" SET {set_clause}'
-        if where_clause:
-            query += f' WHERE {where_clause}'
-
-        # Execute the query with the values
-        cursor.execute(query, values)
-
-        conn.commit()
+            conn.commit()
 
     except Exception as e:
-        if conn:
-            conn.rollback()
+        conn.rollback()
         print(f"Error: {e}")
-
+        raise
     finally:
-        if cursor:
-            cursor.close()
         if conn:
             conn.close()
+
+def _process_value(val):
+    if isinstance(val, (list, dict)) and not isinstance(val, str):
+        return psycopg2.extras.Json(val)
+    elif isinstance(val, (date, datetime)):
+        return val.isoformat() if not isinstance(val, str) else val
+    return val
 
 def DeleteFromTable(data):
     """
@@ -175,24 +231,23 @@ def DeleteFromTable(data):
         if conn:
             conn.close()
 
-
 def GetData(
         tables: List[str],
         columns: Optional[List[str]] = None,
         join_column: Optional[str] = None,
-        filters: Optional[Dict[str, str]] = None,
+        filters: Optional[Dict[str, Union[str, List]]] = None,
         search_query: Optional[str] = None,
         limit: Optional[int] = None,
         offset: Optional[int] = None,
         order_by: Optional[Dict[str, str]] = None
 ) -> List[Dict]:
     """
-    Enhanced version of GetData with full-text search, pagination, and ordering support.
+    Enhanced version of GetData with full-text search, pagination, ordering, and WHERE IN support.
 
     :param tables: List of table names
     :param columns: List of columns to retrieve
     :param join_column: Column for joining tables
-    :param filters: Dictionary of filters {column: value}
+    :param filters: Dictionary of filters {column: value} where value can be string or list
     :param search_query: Full-text search query string
     :param limit: Maximum number of records to return
     :param offset: Number of records to skip
@@ -279,9 +334,6 @@ def GetData(
             # Ensure the join column is included in the SELECT clause
             if join_column not in columns:
                 select_clause = f'{aliases[0]}."{join_column}", {select_clause}'
-            # Ensure the join column is included in the SELECT clause
-            if join_column not in columns:
-                select_clause = f'{aliases[0]}."{join_column}", {select_clause}'
 
         # Build WHERE clause
         where_parts = []
@@ -293,7 +345,12 @@ def GetData(
 
         if filters:
             for key, value in filters.items():
-                if value == "IS NULL":
+                if isinstance(value, list):
+                    # Handle WHERE IN clause for list values
+                    placeholders = ",".join(["%s"] * len(value))
+                    where_parts.append(f'"{key}" IN ({placeholders})')
+                    params.extend(value)
+                elif value == "IS NULL":
                     where_parts.append(f'"{key}" IS NULL')
                 elif value == "IS NOT NULL":
                     where_parts.append(f'"{key}" IS NOT NULL')
@@ -351,15 +408,84 @@ def GetData(
                     value = list(map(float, value.strip('[]').split(','))) if value else []
                 elif col_name.startswith("P_") and isinstance(value, str):  # Point columns
                     value = tuple(map(float, value.strip('()').split(','))) if value else None
+                elif isinstance(value, (list, tuple)):  # Handle array columns
+                    value = list(value)
                 row_dict[col_name] = value
             result.append(row_dict)
 
         return result
 
     except Exception as e:
-        conn.rollback()
         raise e
     finally:
         if cursor:
             cursor.close()
-        conn.close()
+        if conn:
+            conn.close()
+
+
+def ManageIndex(
+        action: str,  # 'create' or 'drop'
+        table_name: str,
+        index_name: str,
+        column_name: str = None,
+        index_type: str = 'btree',  # 'btree', 'hash', 'brin', etc.
+        concurrently: bool = True,
+        condition: str = None  # For partial indexes
+) -> bool:
+    """
+    Safely creates or drops a PostgreSQL index with parameterized inputs.
+
+    Args:
+        action: 'create' or 'drop'
+        table_name: Name of the table
+        index_name: Name of the index
+        column_name: Column to index (required for create)
+        index_type: Index type (btree, hash, brin, gin, etc.)
+        concurrently: Use CONCURRENTLY to avoid locking
+        condition: WHERE clause for partial indexes
+
+    Returns:
+        bool: True if successful, False if failed
+    """
+    conn = None
+    try:
+        conn = ConnectDB_RUN()
+        conn.set_isolation_level(ISOLATION_LEVEL_AUTOCOMMIT)
+        cursor = conn.cursor()
+
+        if action.lower() == 'create':
+            if not column_name:
+                raise ValueError("column_name is required for index creation")
+
+            # Build CREATE INDEX statement
+            query = sql.SQL(
+                "CREATE INDEX {concurrently} {index_name} ON {table} USING {index_type} ({column}) {condition}").format(
+                concurrently=sql.SQL("CONCURRENTLY") if concurrently else sql.SQL(""),
+                index_name=sql.Identifier(index_name),
+                table=sql.Identifier(table_name),
+                index_type=sql.SQL(index_type.upper()),
+                column=sql.Identifier(column_name),
+                condition=sql.SQL(f"WHERE {condition}") if condition else sql.SQL("")
+            )
+
+        elif action.lower() == 'drop':
+            # Build DROP INDEX statement
+            query = sql.SQL("DROP INDEX {concurrently} IF EXISTS {index_name}").format(
+                concurrently=sql.SQL("CONCURRENTLY") if concurrently else sql.SQL(""),
+                index_name=sql.Identifier(index_name)
+            )
+
+        else:
+            raise ValueError("Action must be 'create' or 'drop'")
+
+        cursor.execute(query)
+        return True
+
+    except Exception as e:
+        print(f"Error managing index: {e}")
+        return False
+
+    finally:
+        if conn:
+            conn.close()
