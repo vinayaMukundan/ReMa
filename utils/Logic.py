@@ -1,4 +1,5 @@
 # Import
+from datetime import datetime
 import numpy as np
 import Arch as Arch
 import pandas as pd
@@ -42,6 +43,7 @@ def resolve_ambiguous_caps(input_list):
 
     return resolved
 
+
 def clean_journal(journal_entry):
     """
     Cleans only the 'name' field inside a journal dict.
@@ -58,6 +60,7 @@ def clean_journal(journal_entry):
         return entry
     else:
         return {'name': None}
+
 
 # -----------------------------
 # Main Preprocessing Function
@@ -91,13 +94,13 @@ def PreProcessData(df):
         """Remove rows with missing or empty key fields"""
         print("Filtering out missing/empty fields...")
         mask = (
-            df['abstract'].isna() |
-            (df['abstract'] == '') |
-            df['year'].isna() |
-            (df['year'] == '') |
-            df['s2FieldsOfStudy'].isna() |
-            (df['s2FieldsOfStudy'] == '') |
-            df['journal'].apply(lambda x: not (isinstance(x, dict) and 'name' in x))
+                df['abstract'].isna() |
+                (df['abstract'] == '') |
+                df['year'].isna() |
+                (df['year'] == '') |
+                df['s2FieldsOfStudy'].isna() |
+                (df['s2FieldsOfStudy'] == '') |
+                df['journal'].apply(lambda x: not (isinstance(x, dict) and 'name' in x))
         )
         return df[~mask]
 
@@ -156,13 +159,13 @@ def PreProcessData(df):
     # -----------------------------
     df_cleaned = (
         df.pipe(_remove_duplicates)
-           .pipe(_convert_dates)
-           .pipe(_filter_missing_data)
-           .pipe(_filter_abstract_length)
-           .pipe(_batch_language_filter)
-           .pipe(_filter_unfinished_abstracts)
-           .pipe(_filter_pattern)
-           .pipe(_clean_journal_names)
+        .pipe(_convert_dates)
+        .pipe(_filter_missing_data)
+        .pipe(_filter_abstract_length)
+        .pipe(_batch_language_filter)
+        .pipe(_filter_unfinished_abstracts)
+        .pipe(_filter_pattern)
+        .pipe(_clean_journal_names)
     )
 
     # -----------------------------
@@ -172,62 +175,161 @@ def PreProcessData(df):
 
     InsertPapers(df_cleaned)
 
+
 def GetPaperDetails(paperID):
     tables = ["PAPER"]
     columns = [
-        "G_PAPER",
-        "T_URL",
-        "N_YEAR",
-        "D_PUB",
-        "T_VENUE",
-        "T_TITLE",
-        "T_ABSTRACT",
-        "N_CITN",
-        "T_PUBTYP",
-        "J_FOS",
-        "(SELECT string_agg(author->>'name', '; ') FROM jsonb_array_elements(\"J_AUTHOR\") AS author) AS J_AUTHOR",
-        #"J_AUTHOR",
-        "J_JOURNAL",
-        "G_CLUSTER",
-        "P_COORD[0] AS X_COORD",
-        "P_COORD[1] AS Y_COORD"
+        '"G_PAPER"',
+        '"T_URL"',
+        '"N_YEAR"',
+        '"D_PUB"',
+        '"T_VENUE"',
+        '"T_TITLE"',
+        '"T_ABSTRACT"',
+        '"N_CITN"',
+        '"T_PUBTYP"',
+        '"J_FOS"',
+        '(SELECT string_agg(author->>\'name\', \'; \') FROM jsonb_array_elements("J_AUTHOR") AS author) AS "J_AUTHOR"',
+        '"J_JOURNAL"',
+        '"G_CLUSTER"',
+        '"P_COORD"[0] AS "X_COORD"',
+        '"P_COORD"[1] AS "Y_COORD"'
     ]
     join_column = None
     filters = {"G_PAPER": paperID}
     df = da.GetData(tables, columns, join_column, filters)
     return df
 
-def GetCoOrdinates():
-    tables = ["PAPER", "CLUSTER"]
-    columns = ["G_PAPER", "T_TITLE", "P_COORD[0] AS X_COORD", "P_COORD[1] AS Y_COORD", "T_GEN_NM"]
-    join_column = "G_CLUSTER"
-    filters = {"P_COORD": "IS NOT NULL", "V_ABSTRACT": "IS NOT NULL"}
-    df = da.GetData(tables, columns, join_column, filters)
+
+def GetCoOrdinates(level, clusterIDs, bbox):
+    df = None
+
+    if level == '0':
+        tables = ["CLUSTER", "PAPER"]
+        columns = [
+            'C."P_CENTROID"[0] AS "X_COORD"',
+            'C."P_CENTROID"[1] AS "Y_COORD"',
+            'C."T_GEN_NM"',
+            'COUNT(P."G_PAPER") AS "PAPER_COUNT"'
+        ]
+        join_column = "G_CLUSTER"
+        group_by = [
+            'C."G_CLUSTER"',
+            'C."T_GEN_NM"',
+            'C."P_CENTROID"[0]',
+            'C."P_CENTROID"[1]'
+        ]
+        order_by = {'C."G_CLUSTER"': 'ASC'}
+
+        df = da.GetData(
+            tables=tables,
+            columns=columns,
+            join_column=join_column,
+            filters=None,
+            search_query=None,
+            group_by=group_by,
+            order_by=order_by
+        )
+
+    elif level == '1':
+        tables = ["PAPER", "CLUSTER"]
+        columns = [
+            'P."G_PAPER"',
+            'P."T_TITLE"',
+            'P."P_COORD"[0] AS "X_COORD"',  # x coordinate
+            'P."P_COORD"[1] AS "Y_COORD"',  # y coordinate
+            'C."T_GEN_NM"',  #cluster name
+            'C."G_CLUSTER"',  #clusterID
+            'P."P_COORD" <-> C."P_CENTROID" AS "DISTANCE"'  # 2D distance
+        ]
+
+        join_column = "G_CLUSTER"
+        filters = {"P.G_CLUSTER": clusterIDs} if clusterIDs else None
+        order_by = {'DISTANCE': 'ASC'}
+
+        raw_data = da.GetData(
+            tables=tables,
+            columns=columns,
+            join_column=join_column,
+            filters=filters,
+            search_query=None,
+            group_by=None,
+            order_by=order_by,
+            limit=None  # Let Python handle 200 per cluster
+        )
+
+        # Limit to 200 per cluster
+        from collections import defaultdict
+        limited = defaultdict(list)
+        for row in raw_data:
+            cid = row["G_CLUSTER"]
+            if len(limited[cid]) < 200:
+                limited[cid].append(row)
+        df = [item for sublist in limited.values() for item in sublist]
+
+    elif level == '2':
+        tables = ["PAPER", "CLUSTER"]
+
+        columns = [
+            'P."G_PAPER"',
+            'P."T_TITLE"',
+            'P."P_COORD"[0] AS "X_COORD"',
+            'P."P_COORD"[1] AS "Y_COORD"',
+            'C."T_GEN_NM"',
+            'C."G_CLUSTER"'
+        ]
+        join_column = "G_CLUSTER"
+        filters = {}
+        # Optional: filter by cluster
+        if clusterIDs:
+            filters["P.G_CLUSTER"] = clusterIDs
+        # ✅ bbox is already [x1, y1, x2, y2] — pass directly
+
+        if bbox:  # bbox is list: [x1,y1,x2,y2]
+            filters["SPATIAL_BBOX"] = bbox  # e.g., [6.0, 6.0, 8.0, 8.0]
+        # Fetch up to 10k points
+        df = da.GetData(
+            tables=tables,
+            columns=columns,
+            join_column=join_column,
+            filters=filters,
+            search_query=None,
+            group_by=None,
+            order_by=None,
+            limit=10000
+        )
     return df
+
 
 def GetFilteredPapers(paperIDs):
     tables = ["PAPER", "CLUSTER"]
-    columns = ["G_PAPER", "T_TITLE", "P_COORD[0] AS X_COORD", "P_COORD[1] AS Y_COORD", "T_GEN_NM"]
+    columns = ['"G_PAPER"', '"T_TITLE"', '"P_COORD"[0] AS "X_COORD"', '"P_COORD"[1] AS "Y_COORD"', '"T_GEN_NM"']
     join_column = "G_CLUSTER"
     filters = {"P_COORD": "IS NOT NULL", "V_ABSTRACT": "IS NOT NULL", "G_PAPER": paperIDs}
     df = da.GetData(tables, columns, join_column, filters)
     return df
 
+
 def GetEmbeddings():
     tables = ["PAPER"]
-    columns = ["G_PAPER", "T_TITLE", "T_ABSTRACT", "V_ABSTRACT"]
+    columns = ['"G_PAPER"', '"T_TITLE"', '"T_ABSTRACT"', '"V_ABSTRACT"']
     join_column = None
-    filters = None
+    filters = {"V_ABSTRACT": "IS NOT NULL"}
     df = da.GetData(tables, columns, join_column, filters)
     return df
 
+
 def GetNewAbstracts():
     tables = ["PAPER"]
-    columns = ["G_PAPER", "T_TITLE", "T_ABSTRACT"]
-    join_column = None
+    columns = [
+        '"G_PAPER"',
+        '"T_TITLE"',
+        '"T_ABSTRACT"'
+    ]
     filters = {"V_ABSTRACT": "IS NULL"}
-    df = da.GetData(tables, columns, join_column, filters)
+    df = da.GetData(tables, columns, join_column=None, filters=filters)
     return df
+
 
 def InsertPapers(df) -> None:
     """
@@ -241,7 +343,7 @@ def InsertPapers(df) -> None:
         "D_LAST_UPDT", "B_DEL", "G_TXN_ID"
     ]
 
-    now = time.ctime()
+    now = datetime.now()
     dummy_id = 'DUMMYid'
     row_count = len(df)
 
@@ -274,6 +376,7 @@ def InsertPapers(df) -> None:
 
     da.InsertIntoTable(data, conflict_column="G_PAPER")
 
+
 def RefreshClusterData(df):
     data = {
         "table": "CLUSTER",
@@ -283,38 +386,46 @@ def RefreshClusterData(df):
             }
     }
     da.DeleteFromTable(data)
-
-    current_time = time.ctime()
+    """
+    Bulk update PAPER table with G_CLUSTER, P_COORD, D_LAST_UPDT, G_TXN_ID.
+    Uses new UpdateTable with bulk VALUES and proper point handling.
+    """
+    current_time = datetime.now()  # Or datetime.now(), but UTC recommended
     transactionID = 'DUMMYid'
 
     def _prepare_row(row):
-        # Ensure CoOrdinates is tuple or list of two floats
         coords = row['CoOrdinates']
-        if isinstance(coords, (list, tuple)) and len(coords) == 2:
-            coord_str = f"({coords[0]}, {coords[1]})"
+        if isinstance(coords, (list, tuple)) and len(coords) >= 2:
+            x = float(coords[0])
+            y = float(coords[1])
+            # ✅ Format as Postgres point literal
+            point_str = f"({x},{y})"
         else:
-            coord_str = None  # Or raise ValueError if you prefer strict handling
+            point_str = None
+
+        values_row = [
+            row['clusterID'],
+            current_time,
+            transactionID,
+            point_str,  # ← Now a string like "(1.0,2.0)"
+            row['paperId']
+        ]
 
         return {
             "table": "PAPER",
             "columns": ["G_CLUSTER", "D_LAST_UPDT", "G_TXN_ID", "P_COORD"],
-            "values": [
-                row['clusterID'],
-                current_time,
-                transactionID,
-                coord_str  # Pass as string like '(x, y)'
-            ],
-            "where": {
-                "G_PAPER": row['paperId'],
-                "B_DEL": False
-            }
+            "values": [values_row],
+            "where": {"G_PAPER": "%s"}
         }
 
-    # Apply function to all rows using swifter for speed
+    # Apply transformation
     batch_data = df.swifter.progress_bar(False).apply(_prepare_row, axis=1).tolist()
 
-    # Send to your generic UpdateTable method
-    da.UpdateTable(batch_data)
+    # Perform bulk update (auto-chunked inside UpdateTable)
+    updated_count = da.UpdateTable(batch_data, chunk_size=50_000)
+
+    print(f"[UpdatePapers] Successfully updated {updated_count} papers "
+          f"with cluster ID and coordinates.")
 
     unique_clusters = df.drop_duplicates(subset=['clusterID'], keep='first')
 
@@ -323,6 +434,7 @@ def RefreshClusterData(df):
             row['clusterID'] if Arch.is_valid(row['clusterID']) else None,
             list(set(filter(None, [k.strip() if isinstance(k, str) else "" for k in (row['keywords'] or [])]))) or None,
             row['generatedName'] if Arch.is_valid(row['generatedName']) else None,
+            None,
             current_time,
             False,
             transactionID
@@ -333,55 +445,72 @@ def RefreshClusterData(df):
     data = {
         "table": "CLUSTER",
         "columns": [
-            "G_CLUSTER", "T_KEYWORDS", "T_GEN_NM",
-            "D_LAST_UPDT", "B_DEL", "G_TXN_ID"
+            "G_CLUSTER", "T_KEYWORDS", "T_GEN_NM", "P_CENTROID", "D_LAST_UPDT", "B_DEL", "G_TXN_ID"
         ],
         "values": values
     }
 
     da.InsertIntoTable(data, conflict_column="G_CLUSTER")
 
+    da.CallStoredProcedure("UPDATE_CLUSTER_CENTROIDS")
+
+
 def UpdateEmbeddingData(df):
     """
-    Optimized version using swifter to prepare batch_data quickly.
-
-    Args:
-        df: DataFrame containing at least 'paperId' and 'abstractVector'
+    Updated to work with new bulk UpdateTable.
     """
-    current_time = time.ctime()
+    current_time = datetime.now()  # ✅ Proper datetime object
     transactionID = "DUMMYid"
+    # Example row
+    print("DataFrame dtypes:")
+    print(df.dtypes)
 
-    # Define a row-wise function
-    def _prepare_row(row):
-        return {
-            "table": "PAPER",
-            "columns": ["V_ABSTRACT", "D_LAST_UPDT", "G_TXN_ID"],
-            "values": [row['abstractVector'], current_time, transactionID],
-            "where": {
-                "G_PAPER": row['paperId'],
-                "B_DEL": False
-            }
+    print("\nSample abstractVector type and length:")
+    vec_sample = df.iloc[0]['abstractVector']
+    print(type(vec_sample), len(vec_sample) if hasattr(vec_sample, '__len__') else 'N/A')
+
+    print("\nSample paperId:")
+    print(repr(df.iloc[0]['paperId']))
+
+    print("\nCurrent_time type in _prepare_row:")
+    print(repr(datetime.now()), type(datetime.now()))
+
+    # Extract data as list of lists
+    values = []
+    for _, row in df.iterrows():
+        vec = row['abstractVector']
+        paper_id = row['paperId']
+
+        # Each row: [V_ABSTRACT, D_LAST_UPDT, G_TXN_ID, G_PAPER]
+        values.append([vec, current_time, transactionID, paper_id])
+
+    data = {
+        "table": "PAPER",
+        "columns": ["V_ABSTRACT", "D_LAST_UPDT", "G_TXN_ID"],
+        "values": values,
+        "where": {
+            "G_PAPER": "%s",  # ← dynamic (from values)
+            "B_DEL": False  # ← static (added to WHERE)
         }
+    }
 
-    # Apply row-wise transformation in parallel
-    batch_data = df.swifter.progress_bar(False).apply(_prepare_row, axis=1).tolist()
+    updated = da.UpdateTable(data)
+    print(f"Updated {updated} papers with embeddings.")
 
-    # Pass to UpdateTable
-    da.UpdateTable(batch_data)
 
 def KeywordSearch(searchInput):
     if searchInput.submit:
         df = da.GetData(
             tables=["PAPER"],
-            columns=["G_PAPER", "T_TITLE", "T_VENUE", "N_YEAR", "T_URL"],
-            search_query=searchInput.keyword,
+            columns=['"G_PAPER"', '"T_TITLE"', '"T_VENUE"', '"N_YEAR"', '"T_URL"','ts_rank("TSV_SEARCH", query) AS rank'],
+            search_query=searchInput.keyword + ':*',
             filters={"B_DEL": "False"},
             order_by={"rank": "DESC"},
             limit=None)
     else:
         df = da.GetData(
             tables=["PAPER"],
-            columns=["G_PAPER", "T_TITLE"],
+            columns=['"G_PAPER"', '"T_TITLE"','ts_rank("TSV_SEARCH", query) AS rank'],
             search_query=searchInput.keyword + ':*',
             filters={"B_DEL": "False"},
             order_by={"rank": "DESC"},
@@ -389,17 +518,10 @@ def KeywordSearch(searchInput):
 
     return df
 
+
 def VectorSearch(searchInput):
     pass
 
+
 def HybridSearch(searchInput):
     pass
-
-def SearchPapersByKeyword(searchInput):
-    if (searchInput.searchMode == 'H'):
-        result = HybridSearch(searchInput)
-    elif (searchInput.searchMode == 'V'):
-        result = VectorSearch(searchInput)
-    else:
-        result = KeywordSearch(searchInput)
-    return result

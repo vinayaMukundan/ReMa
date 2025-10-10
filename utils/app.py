@@ -41,33 +41,86 @@ key_mapping = {
     "T_GEN_NM": "GeneratedName"
 }
 
+
 def transform_keys(data, mapping):
     """
     Transform the keys in the data according to the provided mapping.
 
-    :param data: List of dictionaries (JSON response).
+    :param data: List of dictionaries (JSON response). Can be None.
     :param mapping: Dictionary mapping old keys to new keys.
-    :return: List of dictionaries with transformed keys.
+    :return: List of dictionaries with transformed keys. Returns [] if input is None or invalid.
     """
+    if not isinstance(data, list):  # Handles None, [], and non-list inputs
+        return []
+
     transformed_data = []
     for item in data:
-        transformed_item = {mapping.get(key, key): value for key, value in item.items()}
-        transformed_data.append(transformed_item)
+        if isinstance(item, dict):
+            transformed_item = {mapping.get(key, key): value for key, value in item.items()}
+            transformed_data.append(transformed_item)
+        else:
+            # Skip non-dict items
+            continue
     return transformed_data
 
 @app.route('/api/coordinates', methods=['GET'])
 def get_coordinates():
     try:
-        #logger.info("Fetching coordinates data")
-        json_response = GetCoOrdinates()
+        # Get query parameters
+        level = request.args.get('level')
 
-        # Transform keys in the response
+        # Validate level exists and is valid
+        if not level:
+            return jsonify({"error": "Level is required"}), 400
+        if level not in ['0', '1', '2']:
+            return jsonify({"error": "level must be '0', '1', or '2'"}), 400
+
+        # Parse clusterIDs (optional, but required for level 1)
+        clusterIDs = request.args.get('clusterIDs')
+        if clusterIDs:
+            try:
+                clusterIDs = [x.strip() for x in clusterIDs.split(',')]
+                if not clusterIDs:
+                    raise ValueError("Empty cluster list")
+            except Exception:
+                return jsonify({"error": "clusterIDs must be a non-empty, comma-separated list of cluster IDs"}), 400
+
+        # Enforce clusterIDs for level 1
+        if level == '1' and not clusterIDs:
+            return jsonify({"error": "clusterIDs is required for level 1"}), 400
+
+        # Parse bbox
+        bbox_str = request.args.get('bbox')
+        bbox = None
+        if bbox_str:
+            try:
+                coords = [float(x) for x in bbox_str.split(',')]
+                if len(coords) != 4:
+                    raise ValueError("Exactly 4 values required")
+                x1, y1, x2, y2 = coords
+                if x1 > x2 or y1 > y2:
+                    return jsonify({"error": "bbox must satisfy: minX <= maxX, minY <= maxY"}), 400
+                bbox = {'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2}
+            except (ValueError, TypeError):
+                return jsonify({"error": "bbox must be 4 comma-separated numbers: minX,minY,maxX,maxY"}), 400
+
+        # Enforce bbox for level 2
+        if level == '2' and not bbox:
+            return jsonify({"error": "bbox is required for level 2"}), 400
+
+        # Extract bbox values only if bbox exists
+        bbox_data = [bbox['x1'], bbox['y1'], bbox['x2'], bbox['y2']] if bbox else None
+
+        json_response = GetCoOrdinates(level, clusterIDs, bbox_data)
+
+        # Transform keys (frontend mapping)
         transformed_response = transform_keys(json_response, key_mapping)
 
         return jsonify(transformed_response), 200
+
     except Exception as e:
         logger.error(f"Error fetching coordinates: {e}")
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Internal server error"}), 500
 
 @app.route('/api/paper/filtered-papers', methods=['POST'])
 def get_filtered_papers():
