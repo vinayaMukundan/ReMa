@@ -13,7 +13,8 @@ def main():
     print("no. of embeddings:", len(embeddings))
 
     # Step 2: UMAP ^ HDBSCAN
-    hdbscan_model, umap_model, reduced_embeddings = perform_clustering(embeddings)
+    # OPTIONAL Force a band parameter: target_range=(120, 180)
+    hdbscan_model, umap_model, reduced_embeddings = perform_clustering(embeddings, auto=True)
     print("Clustering...DONE")
 
     # Step 3: embeddings ->DB

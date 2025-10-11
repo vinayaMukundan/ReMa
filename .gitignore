@@ -10,3 +10,7 @@ __pycache__/
 *.iml
 venv/
 __pycache__/
+# --- Frontend dependencies ---
+node_modules/
+front end/node_modules/
+**/node_modules/

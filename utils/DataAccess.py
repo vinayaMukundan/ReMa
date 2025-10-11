@@ -231,7 +231,8 @@ def UpdateTable(data_list: Union[Dict, List[Dict]], chunk_size: int = 50_000) ->
                     sql=query.as_string(cursor),
                     argslist=chunk,
                     template=None,
-                    page_size=len(chunk)
+                    page_size=500
+                    # page_size=len(chunk)
                 )
                 total_updated += cursor.rowcount
 
