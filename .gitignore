@@ -4,3 +4,9 @@ __pycache__/
 
 # macOS metadata
 .DS_Store
+# IDE / environment files
+.idea/
+.vscode/
+*.iml
+venv/
+__pycache__/
