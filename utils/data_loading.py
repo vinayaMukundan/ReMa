@@ -28,7 +28,7 @@ def load_data():
         return
     # Create an embedding for each abstract
     embedding_model = SentenceTransformer('sentence-transformers/all-mpnet-base-v2')
-    embeddings = embedding_model.encode(abstracts, show_progress_bar=True)
+    embeddings = embedding_model.encode(abstracts, show_progress_bar=True, convert_to_numpy=True).astype(np.float32)
     end_time = time.time()
     print(f"Embedding time: {end_time - start_time:.4f} seconds")
 

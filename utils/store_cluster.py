@@ -65,6 +65,7 @@ def upload_cluster(topic_model, paper_ids, embeddings):
                 "clusterID": data["clusterID"],
                 "keywords": data["keywords"],
                 "generatedName": data["generatedName"],
+                "clusterDescription": "placeholder for cluster description",
                 "CoOrdinates": reduced_embeddings[idx].tolist()  # Correct coordinate mapping
             })
 

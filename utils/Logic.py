@@ -17,6 +17,7 @@ from collections import Counter
 # Enable tqdm for pandas apply
 tqdm.pandas(desc="Pandas Apply", ncols=80)
 
+
 # -----------------------------
 # Helper Functions
 # -----------------------------
@@ -176,6 +177,39 @@ def PreProcessData(df):
     InsertPapers(df_cleaned)
 
 
+def GetPapersByCluster(clusterID):
+    """
+    Fetch all papers from a specific cluster, ordered by citation count.
+    """
+    tables = ["PAPER"]
+    columns = [
+        '"G_PAPER"',
+        '"T_URL"',
+        '"N_YEAR"',
+        '"T_TITLE"',
+        '"N_CITN"',
+        '"G_CLUSTER"',
+        '"P_COORD"[0] AS "X_COORD"',
+        '"P_COORD"[1] AS "Y_COORD"'
+    ]
+    join_column = None
+    filters = {"G_CLUSTER": clusterID}
+    order_by = {'"N_CITN"': 'DESC'}  # Highest citations first
+    limit = None  # Return all papers in cluster
+
+    df = da.GetData(
+        tables=tables,
+        columns=columns,
+        join_column=join_column,
+        filters=filters,
+        search_query=None,
+        group_by=None,
+        order_by=order_by,
+        limit=limit
+    )
+    return df
+
+
 def GetPaperDetails(paperID):
     tables = ["PAPER"]
     columns = [
@@ -312,9 +346,17 @@ def GetFilteredPapers(paperIDs):
 
 def GetEmbeddings():
     tables = ["PAPER"]
-    columns = ['"G_PAPER"', '"T_TITLE"', '"T_ABSTRACT"', '"V_ABSTRACT"']
+    columns = ['"G_PAPER"', '"G_CLUSTER"', '"T_ABSTRACT"', '"V_ABSTRACT"', '"P_COORD"']
     join_column = None
     filters = {"V_ABSTRACT": "IS NOT NULL"}
+    df = da.GetData(tables, columns, join_column, filters)
+    return df
+
+def GetClusters():
+    tables = ["CLUSTER"]
+    columns = ['"G_CLUSTER"', '"P_CENTROID"', '"T_KEYWORDS"', '"T_GEN_NM"', '"T_DESC"']
+    join_column = None
+    filters = None
     df = da.GetData(tables, columns, join_column, filters)
     return df
 
@@ -434,6 +476,7 @@ def RefreshClusterData(df):
             row['clusterID'] if Arch.is_valid(row['clusterID']) else None,
             list(set(filter(None, [k.strip() if isinstance(k, str) else "" for k in (row['keywords'] or [])]))) or None,
             row['generatedName'] if Arch.is_valid(row['generatedName']) else None,
+            row['clusterDescription'] if Arch.is_valid(row['clusterDescription']) else None,
             None,
             current_time,
             False,
@@ -445,7 +488,7 @@ def RefreshClusterData(df):
     data = {
         "table": "CLUSTER",
         "columns": [
-            "G_CLUSTER", "T_KEYWORDS", "T_GEN_NM", "P_CENTROID", "D_LAST_UPDT", "B_DEL", "G_TXN_ID"
+            "G_CLUSTER", "T_KEYWORDS", "T_GEN_NM", "T_DESC", "P_CENTROID", "D_LAST_UPDT", "B_DEL", "G_TXN_ID"
         ],
         "values": values
     }
@@ -502,7 +545,8 @@ def KeywordSearch(searchInput):
     if searchInput.submit:
         df = da.GetData(
             tables=["PAPER"],
-            columns=['"G_PAPER"', '"T_TITLE"', '"T_VENUE"', '"N_YEAR"', '"T_URL"','ts_rank("TSV_SEARCH", query) AS rank'],
+            columns=['"G_PAPER"', '"T_TITLE"', '"T_VENUE"', '"N_YEAR"', '"T_URL"',
+                     'ts_rank("TSV_SEARCH", query) AS rank'],
             search_query=searchInput.keyword + ':*',
             filters={"B_DEL": "False"},
             order_by={"rank": "DESC"},
@@ -510,7 +554,7 @@ def KeywordSearch(searchInput):
     else:
         df = da.GetData(
             tables=["PAPER"],
-            columns=['"G_PAPER"', '"T_TITLE"','ts_rank("TSV_SEARCH", query) AS rank'],
+            columns=['"G_PAPER"', '"T_TITLE"', 'ts_rank("TSV_SEARCH", query) AS rank'],
             search_query=searchInput.keyword + ':*',
             filters={"B_DEL": "False"},
             order_by={"rank": "DESC"},

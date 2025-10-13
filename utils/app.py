@@ -38,7 +38,8 @@ key_mapping = {
     "P_COORD": "CoOrdinates",
     "X_COORD": "XCoOrd",
     "Y_COORD": "YCoOrd",
-    "T_GEN_NM": "GeneratedName"
+    "T_GEN_NM": "GeneratedName",
+    "T_DESC": "ClusterDescription"
 }
 
 
@@ -166,6 +167,25 @@ def get_paper_details():
         logger.error(f"Error fetching paper details: {e}")
         return jsonify({"error": str(e)}), 500
 
+@app.route('/api/papers-bycluster', methods=['GET'])
+def get_papers_by_cluster():
+    try:
+        # Get the clusterID from the query parameters
+        clusterID = request.args.get('clusterID')
+        if not clusterID:
+            return jsonify({"error": "clusterID is required"}), 400
+
+        # Call the GetPaperDetails method
+        json_response = Logic.GetPapersByCluster(clusterID)
+
+        # Transform keys in the response
+        transformed_response = transform_keys(json_response, key_mapping)
+
+        return jsonify(transformed_response), 200
+    except Exception as e:
+        logger.error(f"Error fetching paper details: {e}")
+        return jsonify({"error": str(e)}), 500
+
 @app.route('/api/search', methods=['POST'])
 def SearchPapersByKeyword():
     try:
@@ -185,7 +205,7 @@ def SearchPapersByKeyword():
 
         # Process the search with the provided input (example placeholder)
         # Call the GetPaperDetails method
-        json_response = Logic.SearchPapersByKeyword(search_input)
+        json_response = Logic.KeywordSearch(search_input)
 
         # Transform keys in the response
         transformed_response = transform_keys(json_response, key_mapping)
