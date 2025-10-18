@@ -429,7 +429,7 @@ def GetFilteredPapers(paperIDs, minyear=None, maxyear=None):
 
 def GetEmbeddings():
     tables = ["PAPER"]
-    columns = ['"G_PAPER"', '"G_CLUSTER"', '"T_ABSTRACT"', '"V_ABSTRACT"', '"P_COORD"']
+    columns = ['"G_PAPER"', '"G_CLUSTER"', '"T_TITLE"', '"T_ABSTRACT"', '"V_ABSTRACT"', '"P_COORD"']
     join_column = None
     filters = {"V_ABSTRACT": "IS NOT NULL"}
     df = da.GetData(tables, columns, join_column, filters)
@@ -438,7 +438,7 @@ def GetEmbeddings():
 
 def GetClusters():
     tables = ["CLUSTER"]
-    columns = ['"G_CLUSTER"', '"P_CENTROID"', '"T_KEYWORDS"', '"T_GEN_NM"']
+    columns = ['"G_CLUSTER"', '"P_CENTROID"', '"T_KEYWORDS"', '"T_GEN_NM"', '"T_DESC"']
     join_column = None
     filters = None
     df = da.GetData(tables, columns, join_column, filters)
@@ -516,7 +516,7 @@ def RefreshClusterData(df):
     Bulk update PAPER table with G_CLUSTER, P_COORD, D_LAST_UPDT, G_TXN_ID.
     Uses new UpdateTable with bulk VALUES and proper point handling.
     """
-    current_time = datetime.now()
+    current_time = datetime.now()  # Or datetime.now(), but UTC recommended
     transactionID = 'DUMMYid'
 
     def _prepare_row(row):
@@ -560,6 +560,7 @@ def RefreshClusterData(df):
             row['clusterID'] if Arch.is_valid(row['clusterID']) else None,
             list(set(filter(None, [k.strip() if isinstance(k, str) else "" for k in (row['keywords'] or [])]))) or None,
             row['generatedName'] if Arch.is_valid(row['generatedName']) else None,
+            row['clusterDescription'] if Arch.is_valid(row['clusterDescription']) else None,
             None,
             current_time,
             False,
@@ -571,7 +572,7 @@ def RefreshClusterData(df):
     data = {
         "table": "CLUSTER",
         "columns": [
-            "G_CLUSTER", "T_KEYWORDS", "T_GEN_NM", "P_CENTROID", "D_LAST_UPDT", "B_DEL", "G_TXN_ID"
+            "G_CLUSTER", "T_KEYWORDS", "T_GEN_NM", "T_DESC", "P_CENTROID", "D_LAST_UPDT", "B_DEL", "G_TXN_ID"
         ],
         "values": values
     }

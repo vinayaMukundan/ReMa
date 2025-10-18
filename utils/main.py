@@ -2,7 +2,8 @@ from utils.data_loading import load_data
 from utils.umap_hdbsc import perform_clustering
 from utils.store_2d_embeddings import upload_embeddings
 from utils.ReRanking import perform_topic_modelling
-from utils.llm_labels import perform_labelling
+# from utils.llm_labels import perform_labelling
+from utils.mistralLLM import perform_labelling
 from utils.store_cluster import upload_cluster
 from utils.visualization import visualize_clusters
 
@@ -13,7 +14,8 @@ def main():
     print("no. of embeddings:", len(embeddings))
 
     # Step 2: UMAP ^ HDBSCAN
-    hdbscan_model, umap_model, reduced_embeddings = perform_clustering(embeddings)
+    # OPTIONAL Force a band parameter: target_range=(120, 180)
+    hdbscan_model, umap_model, reduced_embeddings = perform_clustering(embeddings, auto=True)
     print("Clustering...DONE")
 
     # Step 3: embeddings ->DB
@@ -25,16 +27,16 @@ def main():
     print("ReRanking...DONE")
 
     # Step 5: Generate labels using llm
-    topic_model = perform_labelling(topic_model, abstracts)
+    topic_model, labels = perform_labelling(topic_model, abstracts)
     print("Labelling...DONE")
 
     # Step 6: Generate labels using llm
-    upload_cluster(topic_model, paper_id, embeddings)
+    upload_cluster(topic_model, paper_id, embeddings, labels)
     print("Uploading (clusters)...DONE")
 
     # Step 7: Visualize results
     # visualize_clusters(topic_model, titles, reduced_embeddings)
-    print("Visualizing...DONE")
+    print("Visualization...READY")
 
 
 if __name__ == "__main__":

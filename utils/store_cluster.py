@@ -27,7 +27,7 @@ def clean_topic_labels(label):
     return label
 
 
-def upload_cluster(topic_model, paper_ids, embeddings):
+def upload_cluster(topic_model, paper_ids, embeddings, topic_labels):
     """Processes topic clusters, assigns unique IDs, and stores document associations."""
 
     cluster_info = topic_model.get_topic_info()
@@ -37,16 +37,23 @@ def upload_cluster(topic_model, paper_ids, embeddings):
     umap_model = UMAP(n_components=2, min_dist=0.0, metric='cosine', random_state=42)
     reduced_embeddings = umap_model.fit_transform(embeddings)
 
+    # normalize topic_labels -> dict[int,str]
+
+    llm_labels = {int(k): str(v) for k, v in topic_labels.items()}
+
+
     # Initialize cluster metadata dictionary
     cluster_map = {}
 
     # Assign unique cluster IDs and metadata
     for _, cluster in cluster_info.iterrows():
+        tid = int(cluster["Topic"])
         clusterID = generate_cluster_id()
         cluster_map[cluster['Topic']] = {
             "clusterID": clusterID,
             "keywords": cluster['Representation'],
-            "generatedName": clean_topic_labels(cluster['Name']),
+            # "generatedName": clean_topic_labels(cluster['Name']), #for google-t5-models
+            "generatedName": llm_labels.get(tid, clean_topic_labels(str(cluster.get("Name", "")) or f"Topic {tid}")), #for Mistral:instruct
             "paperIds": []  # Will store associated paper IDs
         }
 
@@ -65,6 +72,7 @@ def upload_cluster(topic_model, paper_ids, embeddings):
                 "clusterID": data["clusterID"],
                 "keywords": data["keywords"],
                 "generatedName": data["generatedName"],
+                "clusterDescription": "placeholder for cluster description",
                 "CoOrdinates": reduced_embeddings[idx].tolist()  # Correct coordinate mapping
             })
 
