@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS public."CLUSTER"
     "G_CLUSTER" character varying(80) COLLATE pg_catalog."default" NOT NULL,
     "T_KEYWORDS" character varying(200)[] COLLATE pg_catalog."default",
     "T_GEN_NM" character varying(200) COLLATE pg_catalog."default",
+    "T_DESC" text COLLATE pg_catalog."default",
     "P_CENTROID" point,
     "D_LAST_UPDT" timestamp without time zone,
     "B_DEL" boolean,

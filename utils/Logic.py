@@ -17,6 +17,7 @@ from collections import Counter
 # Enable tqdm for pandas apply
 tqdm.pandas(desc="Pandas Apply", ncols=80)
 
+
 # -----------------------------
 # Helper Functions
 # -----------------------------
@@ -176,6 +177,39 @@ def PreProcessData(df):
     InsertPapers(df_cleaned)
 
 
+def GetPapersByCluster(clusterID):
+    """
+    Fetch all papers from a specific cluster, ordered by citation count.
+    """
+    tables = ["PAPER"]
+    columns = [
+        '"G_PAPER"',
+        '"T_URL"',
+        '"N_YEAR"',
+        '"T_TITLE"',
+        '"N_CITN"',
+        '"G_CLUSTER"',
+        '"P_COORD"[0] AS "X_COORD"',
+        '"P_COORD"[1] AS "Y_COORD"'
+    ]
+    join_column = None
+    filters = {"G_CLUSTER": clusterID}
+    order_by = {'"N_CITN"': 'DESC'}  # Highest citations first
+    limit = None  # Return all papers in cluster
+
+    df = da.GetData(
+        tables=tables,
+        columns=columns,
+        join_column=join_column,
+        filters=filters,
+        search_query=None,
+        group_by=None,
+        order_by=order_by,
+        limit=limit
+    )
+    return df
+
+
 def GetPaperDetails(paperID):
     tables = ["PAPER"]
     columns = [
@@ -201,8 +235,21 @@ def GetPaperDetails(paperID):
     return df
 
 
-def GetCoOrdinates(level, clusterIDs, bbox):
+def GetCoOrdinates(level, clusterIDs, bbox, minyear=None, maxyear=None):
     df = None
+    # Build year filter as raw SQL condition
+    year_conditions = []
+    if minyear is not None:
+        year_conditions.append(f'P."N_YEAR" >= {int(minyear)}')
+    if maxyear is not None:
+        year_conditions.append(f'P."N_YEAR" <= {int(maxyear)}')
+
+    year_filter = " AND ".join(year_conditions)
+    filters = {}
+
+    # Add year filter only if present
+    if year_filter:
+        filters["__raw__YEAR_FILTER"] = year_filter
 
     if level == '0':
         tables = ["CLUSTER", "PAPER"]
@@ -225,7 +272,7 @@ def GetCoOrdinates(level, clusterIDs, bbox):
             tables=tables,
             columns=columns,
             join_column=join_column,
-            filters=None,
+            filters=filters,
             search_query=None,
             group_by=group_by,
             order_by=order_by
@@ -244,7 +291,9 @@ def GetCoOrdinates(level, clusterIDs, bbox):
         ]
 
         join_column = "G_CLUSTER"
-        filters = {"P.G_CLUSTER": clusterIDs} if clusterIDs else None
+        # Add cluster filter if provided
+        if clusterIDs:
+            filters["P.G_CLUSTER"] = clusterIDs
         order_by = {'DISTANCE': 'ASC'}
 
         raw_data = da.GetData(
@@ -279,14 +328,12 @@ def GetCoOrdinates(level, clusterIDs, bbox):
             'C."G_CLUSTER"'
         ]
         join_column = "G_CLUSTER"
-        filters = {}
         # Optional: filter by cluster
         if clusterIDs:
             filters["P.G_CLUSTER"] = clusterIDs
-        # ✅ bbox is already [x1, y1, x2, y2] — pass directly
 
-        if bbox:  # bbox is list: [x1,y1,x2,y2]
-            filters["SPATIAL_BBOX"] = bbox  # e.g., [6.0, 6.0, 8.0, 8.0]
+        if bbox:
+            filters["SPATIAL_BBOX"] = bbox
         # Fetch up to 10k points
         df = da.GetData(
             tables=tables,
@@ -301,20 +348,99 @@ def GetCoOrdinates(level, clusterIDs, bbox):
     return df
 
 
-def GetFilteredPapers(paperIDs):
+def GetSystemStats():
+    """
+    Fetches system-level statistics by calling the PostgreSQL function "SYSTEM_STATS()".
+
+    Returns:
+        dict: A dictionary containing system stats like total_papers, total_clusters, etc.
+              Returns None if no data is found or an error occurs.
+    """
+    try:
+        # Call the SYSTEM_STATS() function and get result as a dictionary
+        stats = da.ExecuteFunction(
+            func_name='"SYSTEM_STATS"',
+            func_args=None,
+            return_row=True  # Critical: tells ExecuteFunction to return a dict
+        )
+
+        if stats is None:
+            print("Warning: No system stats returned from database.")
+            return {}
+
+        return stats  # Returns dict with keys: total_papers, total_clusters, etc.
+
+    except Exception as e:
+        print(f"Error fetching system stats: {e}")
+        return {}
+
+def GetClusterSummary(cluster_id: str) -> dict:
+    try:
+
+        summary_text = da.ExecuteFunction(
+            func_name='"CLUSTER_SUMMARY"',
+            func_args=[cluster_id]
+        )
+
+        # Ensure we have a string
+        if not summary_text or not isinstance(summary_text, str) or len(summary_text.strip()) == 0:
+            summary_text = f"No summary available for cluster {cluster_id}."
+
+        # Always return a clean dictionary
+        return {
+            "T_DESC": summary_text.strip(),
+            "G_CLUSTER": cluster_id
+        }
+
+    except Exception as e:
+        return {
+            "T_DESC": f"Error retrieving summary: {e}",
+            "G_CLUSTER": cluster_id
+        }
+
+def GetFilteredPapers(paperIDs, minyear=None, maxyear=None):
     tables = ["PAPER", "CLUSTER"]
-    columns = ['"G_PAPER"', '"T_TITLE"', '"P_COORD"[0] AS "X_COORD"', '"P_COORD"[1] AS "Y_COORD"', '"T_GEN_NM"']
+    columns = [
+        '"G_PAPER"',
+        '"T_TITLE"',
+        '"P_COORD"[0] AS "X_COORD"',
+        '"P_COORD"[1] AS "Y_COORD"',
+        '"T_GEN_NM"'
+    ]
     join_column = "G_CLUSTER"
-    filters = {"P_COORD": "IS NOT NULL", "V_ABSTRACT": "IS NOT NULL", "G_PAPER": paperIDs}
+
+    filters = {
+        "P_COORD": "IS NOT NULL",
+        "V_ABSTRACT": "IS NOT NULL",
+        "G_PAPER": paperIDs
+    }
+
+    # Handle year range safely
+    if minyear is not None and maxyear is not None:
+        filters["__raw__N_YEAR"] = f""""N_YEAR" BETWEEN {minyear} AND {maxyear}"""
+    elif minyear is not None:
+        filters["N_YEAR"] = f">={minyear}"
+    elif maxyear is not None:
+        filters["N_YEAR"] = f"<={maxyear}"
+
     df = da.GetData(tables, columns, join_column, filters)
     return df
 
 
 def GetEmbeddings():
     tables = ["PAPER"]
-    columns = ['"G_PAPER"', '"T_TITLE"', '"T_ABSTRACT"', '"V_ABSTRACT"']
+    columns = ['"G_PAPER"', '"G_CLUSTER"', '"T_ABSTRACT"', '"V_ABSTRACT"', '"P_COORD"']
     join_column = None
     filters = {"V_ABSTRACT": "IS NOT NULL"}
+    df = da.GetData(tables, columns, join_column, filters)
+    return df
+
+
+def GetClusters():
+    tables = ["CLUSTER"]
+    columns = ['"G_CLUSTER"', '"P_CENTROID"', '"T_KEYWORDS"', '"T_GEN_NM"']
+    join_column = None
+    filters = None
     df = da.GetData(tables, columns, join_column, filters)
     return df
 
@@ -390,7 +516,7 @@ def RefreshClusterData(df):
     Bulk update PAPER table with G_CLUSTER, P_COORD, D_LAST_UPDT, G_TXN_ID.
     Uses new UpdateTable with bulk VALUES and proper point handling.
     """
-    current_time = datetime.now()  # Or datetime.now(), but UTC recommended
+    current_time = datetime.now()
     transactionID = 'DUMMYid'
 
     def _prepare_row(row):
@@ -398,7 +524,7 @@ def RefreshClusterData(df):
         if isinstance(coords, (list, tuple)) and len(coords) >= 2:
             x = float(coords[0])
             y = float(coords[1])
-            # ✅ Format as Postgres point literal
+
             point_str = f"({x},{y})"
         else:
             point_str = None
@@ -407,7 +533,7 @@ def RefreshClusterData(df):
             row['clusterID'],
             current_time,
             transactionID,
-            point_str,  # ← Now a string like "(1.0,2.0)"
+            point_str,
             row['paperId']
         ]
 
@@ -455,11 +581,11 @@ def RefreshClusterData(df):
     da.CallStoredProcedure("UPDATE_CLUSTER_CENTROIDS")
 
 
-def UpdateEmbeddingData(df):
+def UpdateEmbeddingData(df, chunkSize):
     """
     Updated to work with new bulk UpdateTable.
     """
-    current_time = datetime.now()  # ✅ Proper datetime object
+    current_time = datetime.now()
     transactionID = "DUMMYid"
     # Example row
     print("DataFrame dtypes:")
@@ -494,34 +620,44 @@ def UpdateEmbeddingData(df):
         }
     }
 
-    updated = da.UpdateTable(data)
+    updated = da.UpdateTable(data, chunkSize)
     print(f"Updated {updated} papers with embeddings.")
 
 
 def KeywordSearch(searchInput):
+    # Build year filter as raw SQL condition
+    year_conditions = []
+    if hasattr(searchInput, 'minyear') and searchInput.minyear is not None:
+        year_conditions.append(f'"N_YEAR" >= {int(searchInput.minyear)}')
+    if hasattr(searchInput, 'maxyear') and searchInput.maxyear is not None:
+        year_conditions.append(f'"N_YEAR" <= {int(searchInput.maxyear)}')
+
+    year_filter = " AND ".join(year_conditions)
+    filters = {"G_CLUSTER": "IS NOT NULL"}
+
+    if year_filter:
+        filters["__raw__YEAR_FILTER"] = year_filter
+
     if searchInput.submit:
         df = da.GetData(
             tables=["PAPER"],
-            columns=['"G_PAPER"', '"T_TITLE"', '"T_VENUE"', '"N_YEAR"', '"T_URL"','ts_rank("TSV_SEARCH", query) AS rank'],
-            search_query=searchInput.keyword + ':*',
-            filters={"B_DEL": "False"},
+            columns=['"G_PAPER"', '"T_TITLE"', '"T_VENUE"', '"N_YEAR"', '"T_URL"',
+                     'ts_rank("TSV_SEARCH", query) AS rank'],
+            join_column=None,
+            filters=filters,
+            search_query=searchInput.keyword,
+            group_by=None,
             order_by={"rank": "DESC"},
             limit=None)
     else:
         df = da.GetData(
             tables=["PAPER"],
-            columns=['"G_PAPER"', '"T_TITLE"','ts_rank("TSV_SEARCH", query) AS rank'],
+            columns=['"G_PAPER"', '"T_TITLE"', 'ts_rank("TSV_SEARCH", query) AS rank'],
+            join_column=None,
+            filters=filters,
             search_query=searchInput.keyword + ':*',
-            filters={"B_DEL": "False"},
+            group_by=None,
             order_by={"rank": "DESC"},
             limit=10)
 
     return df
-
-
-def VectorSearch(searchInput):
-    pass
-
-
-def HybridSearch(searchInput):
-    pass

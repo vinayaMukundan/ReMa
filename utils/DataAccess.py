@@ -465,6 +465,11 @@ def GetData(
                     params.extend([x1, y1, x2, y2])
                 continue
 
+            #Handle raw SQL conditions
+            if key.startswith("__raw__"):
+                where_parts.append(value)  # Value is full SQL fragment
+                continue
+
             # Handle regular column filters
             if '.' in key:
                 parts = key.split('.', 1)
@@ -546,6 +551,8 @@ def GetData(
         # 9. EXECUTE & FETCH
         # ----------------------------------------------------------------------
         cursor.execute(query, params)
+        print(query)
+        print(params)
 
         # Get result column names
         column_names = [desc[0] for desc in cursor.description]
@@ -604,6 +611,59 @@ def GetData(
         if conn:
             conn.close()
 
+
+def ExecuteFunction(func_name, func_args=None, return_row=False):
+    """
+    Executes a PostgreSQL function and returns:
+      - A single value (default) if the function returns a scalar
+      - A dict (row) if return_row=True OR function returns a composite type
+
+    Args:
+        func_name (str): Name of the function, e.g., "SYSTEM_STATS"
+        func_args (list): Arguments to pass to the function
+        return_row (bool): If True, always return as dict (even for scalar functions)
+
+    Returns:
+        scalar, dict, or None
+    """
+    conn = None
+    cursor = None
+    try:
+        conn = ConnectDB_RUN()
+        cursor = conn.cursor()
+
+        # Build query
+        placeholders = ', '.join(['%s'] * len(func_args)) if func_args else ''
+        if return_row:
+            # Always select all columns (for row-returning functions)
+            query = f'SELECT * FROM {func_name}({placeholders})'
+        else:
+            # For scalar: treat as single column
+            query = f'SELECT {func_name}({placeholders})'
+
+        cursor.execute(query, func_args)
+        row = cursor.fetchone()
+        if row is None:
+            return None
+
+        # Get result description
+        desc = cursor.description
+
+        if len(desc) == 1 and not return_row:
+            # Single column → return scalar
+            return row[0]
+        else:
+            # Multiple columns or forced row mode → return dict
+            col_names = [d[0] for d in desc]
+            return dict(zip(col_names, row))
+
+    except Exception as e:
+        raise e
+    finally:
+        if cursor:
+            cursor.close()
+        if conn:
+            conn.close()
 
 def CallStoredProcedure(
         procedure_name: str,
