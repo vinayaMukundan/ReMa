@@ -346,7 +346,7 @@ def GetFilteredPapers(paperIDs):
 
 def GetEmbeddings():
     tables = ["PAPER"]
-    columns = ['"G_PAPER"', '"G_CLUSTER"', '"T_ABSTRACT"', '"V_ABSTRACT"', '"P_COORD"']
+    columns = ['"G_PAPER"', '"G_CLUSTER"', '"T_TITLE"', '"T_ABSTRACT"', '"V_ABSTRACT"', '"P_COORD"']
     join_column = None
     filters = {"V_ABSTRACT": "IS NOT NULL"}
     df = da.GetData(tables, columns, join_column, filters)
