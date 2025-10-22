@@ -4,6 +4,8 @@ import sys
 import time
 import re
 import requests
+from collections import defaultdict
+from typing import List, Dict, Optional, Union
 
 # Silence HF tokenizers warning after forks
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
@@ -47,27 +49,72 @@ def _topic_ids(topic_model):
     info = topic_model.get_topic_info()
     return [int(t) for t in info["Topic"].tolist() if t != -1]
 
-def _topic_desc(topic_model, tid, top_k=12, titles=None):
-    kws = [w for (w, _s) in (topic_model.get_topic(tid) or [])[:top_k]]
-    try:
-        reps = topic_model.get_representative_docs(tid)[:3]  # optional, may be empty
-    except Exception:
-        reps = []
-    ex  = " | ".join(reps)
-    return f"keywords: {', '.join(kws)}\nexamples: {ex}"
+def _topic_desc(topic_model, tid: int, top_k: int = 12,
+                titles: Optional[Union[List[str], Dict[int, List[str]]]] = None,
+                docs: Optional[List[str]] = None,
+                include_examples: bool = True) -> str:
+    """
+    Build a description for a topic using *paper titles*.
+
+    Args:
+        topic_model: BERTopic model already fit on abstracts.
+        tid: topic id.
+        top_k: max titles to include in the description.
+        titles:
+            - EITHER a dict {tid: [titles...]}  (preferred)
+            - OR a flat list of titles aligned 1:1 with `docs` (same order used to fit)
+        docs: the exact abstracts list used to fit BERTopic (only needed when `titles` is a flat list).
+        include_examples: whether to add a short 'examples' line.
+
+    Returns:
+        A string consumed by `_prompt_from_desc`, containing titles only.
+    """
+
+    # 1) Collect candidate titles for this topic
+    cand: List[str] = []
+
+    if isinstance(titles, dict):
+        cand = list(titles.get(tid, []))
+    elif isinstance(titles, list) and docs is not None:
+        # Use assignments from abstracts to pick matching titles by index
+        info = topic_model.get_document_info(docs)   # DataFrame with 'Topic' column
+        # info.index corresponds to position in `docs` (and thus in `titles`)
+        idxs = info.index[info["Topic"] == tid].tolist()
+        cand = [titles[i] for i in idxs if 0 <= i < len(titles)]
+    else:
+        # Fallback: use representative docs; if they’re abstracts, we still pass them as titles
+        try:
+            cand = list(topic_model.get_representative_docs(tid) or [])
+        except Exception:
+            cand = []
+
+    # 2) Clean: strip, drop empties, dedupe preserving order
+    seen = set()
+    cleaned: List[str] = []
+    for t in cand:
+        tt = " ".join(str(t).split())
+        if tt and tt not in seen:
+            seen.add(tt)
+            cleaned.append(tt)
+
+    # 3) Build description lines (titles only)
+    titles_line = " | ".join(cleaned[:top_k])
+    if include_examples:
+        ex = " | ".join(cleaned[:3])
+        return f"titles: {titles_line}\nexamples: {ex}"
+    else:
+        return f"titles: {titles_line}"
+
 
 
 def _prompt_from_desc(desc: str) -> str:
     EXAMPLES = (
-        "DESC: keywords: clozapine, neutropenia, agranulocytosis, monitoring\n"
-        "      examples: Clozapine-Induced Neutropenia | Hematologic Monitoring in Schizophrenia\n"
-        "TITLE: Clozapine Safety And Hematologic Monitoring\n\n"
-        "DESC: keywords: bdnf, neurotrophic, synaptic plasticity, hippocampus\n"
-        "      examples: BDNF And Cognitive Function | Neurotrophic Signaling In The Brain\n"
-        "TITLE: BDNF And Synaptic Plasticity\n\n"
-        "DESC: keywords: machine learning, feature selection, prediction, classification\n"
-        "      examples: Predictive Modeling Using MRI Data | Machine Learning Approaches To Diagnosis\n"
-        "TITLE: Machine Learning In Neuropsychiatry\n\n"
+        "DESC: titles: Clozapine-Induced Neutropenia | Hematologic Monitoring in Schizophrenia | Managing Agranulocytosis in Clozapine Therapy\n"
+        "NAME: Clozapine Safety And Hematologic Monitoring\n\n"
+        "DESC: titles: BDNF and Memory Formation | Neurotrophic Signaling in the Hippocampus | Synaptic Plasticity Mechanisms\n"
+        "NAME: BDNF And Synaptic Plasticity\n\n"
+        "DESC: titles: MRI-Based Disease Prediction | Feature Selection for Clinical Models | Machine Learning Pipelines in Diagnosis\n"
+        "NAME: Machine Learning In Neuropsychiatry\n\n"
     )
     return (
         "You name clusters/groups of research topics.\n"
@@ -78,7 +125,7 @@ def _prompt_from_desc(desc: str) -> str:
         "- Avoid function words unless needed (and, of, with, was, to).\n\n"
         f"{EXAMPLES}"
         f"DESC: {desc}\n"
-        "TITLE:"
+        "NAME:"
     )
 
 
@@ -114,20 +161,29 @@ def _ollama_generate(prompt: str, timeout=CALL_TIMEOUT) -> str:
 
 # -------------- main API --------------
 
-def perform_labelling(topic_model, abstracts):
+def perform_labelling(topic_model, abstracts, titles):
     """
     Rename all BERTopic topics using Ollama (Mistral) via HTTP API.
-    Adds logging, health checks, timeouts, retry, and normalization.
+    Performs logging, health checks, timeouts, retry, and normalization.
     """
-    start = time.time()
     _ollama_healthcheck()
 
     topic_ids = _topic_ids(topic_model)
     n = len(topic_ids)
     print(f"[LLM] Topics to label: {n}")
 
+    topics, probs = topic_model.transform(abstracts)
+    # topics[i] = cluster ID assigned to abstracts[i]
+    titles_by_tid = defaultdict(list)
+
+    for title, tid in zip(titles, topics):
+        if tid == -1:  # skip outliers / unassigned docs
+            continue
+        titles_by_tid[tid].append(title)
+
     # Build descriptors and show a preview of the first prompt
-    descs   = [_topic_desc(topic_model, tid, top_k=12) for tid in topic_ids]
+    descs = [_topic_desc(topic_model, tid, top_k=12, titles=titles_by_tid)
+             for tid in topic_ids if tid in titles_by_tid]
     prompts = [_prompt_from_desc(d) for d in descs]
     if n:
         preview = prompts[0].replace("\n", " ")[:240]
@@ -140,7 +196,6 @@ def perform_labelling(topic_model, abstracts):
         sys.stdout.write(f"\r  → {i}/{len(topic_ids)} ");
         sys.stdout.flush()
 
-        # >>> PLACE THE SNIPPET HERE (replaces your old generation/cleaning) <<<
         # first try
         try:
             out = _ollama_generate(prompt, timeout=CALL_TIMEOUT)
@@ -178,5 +233,5 @@ def perform_labelling(topic_model, abstracts):
     except Exception:
         pass
 
-    # ... (set_topic_labels + finish logs)
+    # set_topic_labels + finish logs
     return topic_model, labels

@@ -5,7 +5,7 @@ from utils.ReRanking import perform_topic_modelling
 # from utils.llm_labels import perform_labelling
 from utils.mistralLLM import perform_labelling
 from utils.store_cluster import upload_cluster
-from utils.visualization import visualize_clusters
+from Evaluation import evaluate_pipeline
 
 def main():
     # Step 1: Load data
@@ -27,16 +27,28 @@ def main():
     print("ReRanking...DONE")
 
     # Step 5: Generate labels using llm
-    topic_model, labels = perform_labelling(topic_model, abstracts)
+    topic_model, labels = perform_labelling(topic_model, abstracts, titles)
     print("Labelling...DONE")
 
-    # Step 6: Generate labels using llm
+    # Step 6: Insert Cluster Information
     upload_cluster(topic_model, paper_id, embeddings, labels)
     print("Uploading (clusters)...DONE")
 
     # Step 7: Visualize results
-    # visualize_clusters(topic_model, titles, reduced_embeddings)
-    print("Visualization...READY")
+    print("Ready For Visualization...")
+
+    # Step 8: Evaluation
+    # --- Evaluation (minimal, non-invasive) ---
+    _ = evaluate_pipeline(
+        X_umap=reduced_embeddings,
+        hdbscan_model=hdbscan_model,
+        topic_model=topic_model,
+        abstracts=abstracts,
+        top_n_words=10,
+        ignore_noise=True,
+        save_json_path="./eval_out/evaluation_results.json",
+        topic_labels=labels,  # LLM-generated names
+    )
 
 
 if __name__ == "__main__":

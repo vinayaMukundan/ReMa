@@ -40,8 +40,8 @@ def ImportDataFromAPI():
     fields = ','.join(fields)
     publicationTypes = ['JournalArticle', 'MetaAnalysis', 'Review']
     publicationTypes = ','.join(publicationTypes)
-    year_start = 2020
-    year_end = 2022
+    year_start = 2015
+    year_end = 2025
     years = f'{year_start}-{year_end}'
 
     # Build base URL

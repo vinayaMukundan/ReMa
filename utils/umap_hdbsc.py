@@ -1,6 +1,3 @@
-from sklearn.preprocessing import normalize
-import time
-
 import numpy as np
 import umap
 import hdbscan
@@ -26,6 +23,7 @@ def _min_samples_by_size(n_docs: int):
 def _fit_umap_once(embeddings, n_neighbors, min_dist, metric="cosine", random_state=42):
     reducer = umap.UMAP(
         n_neighbors=n_neighbors,
+        n_components=15,
         min_dist=min_dist,
         metric=metric,
         random_state=random_state,
@@ -49,7 +47,6 @@ def _fit_hdbscan(emb2d, min_cluster_size, min_samples, method="eom", epsilon=0.0
 
 def perform_clustering_auto(
     embeddings,
-    # you can override these if you want fixed behavior
     target_range=None,                       # tuple (K_min, K_max) or None for auto by N
     umap_metric="cosine",
     hdb_method="eom",
@@ -106,10 +103,9 @@ def perform_clustering_auto(
     # print(f"[auto] closest K={k_best} with min_cluster_size={mcs_best}, min_samples={min_samples}")
     return cl, reducer, emb2d
 
-# If you want to keep your old name/signature, you can wrap it:
 def perform_clustering(
     embeddings,
-    umap_n_neighbors=None,       # kept for backwards compatibility (ignored in auto mode)
+    umap_n_neighbors=None,       # ignored in auto mode
     umap_min_dist=None,
     umap_metric="cosine",
     hdb_min_cluster_size=None,   # ignored in auto mode
@@ -129,7 +125,7 @@ def perform_clustering(
             hdb_epsilon=hdb_cluster_selection_epsilon,
             random_state=random_state,
         )
-    # manual path (your previous behavior)
+    # manual path
     # fall back to provided params or size-aware defaults
     N = len(embeddings)
     if umap_n_neighbors is None or umap_min_dist is None:
