@@ -13,7 +13,7 @@ from utils.reranking import perform_topic_modelling
 from utils.llm_labels import perform_labelling
 from utils.store_cluster import upload_cluster
 
-import json, time, logging
+import time, logging
 import numpy as np
 
 from Logic import GetEmbeddings
@@ -23,7 +23,7 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     t0 = time.time()
 
-    # 1️⃣ Load base data
+    # Load base data
     logging.info("Fetching existing embeddings...")
     df_emb = GetEmbeddings()  # expects G_PAPER, T_ABSTRACT, V_ABSTRACT
     if df_emb is None:
@@ -36,7 +36,7 @@ def main():
     emb_base = np.array([np.array(record['V_ABSTRACT']) for record in df_emb])
     logging.info(f"Base docs: {len(docs_base)}")
 
-    # 3️⃣ Get new papers & Embed new docs
+    # Get new papers & Embed new docs
     logging.info("Fetching new abstracts...")
     embedding_model, emb_new, titles_new, docs_new, ids_new = load_data()
     logging.info(f"Embedding {len(emb_new)} new papers...")
@@ -48,19 +48,18 @@ def main():
     hdbscan_model, umap_model, reduced_embeddings = perform_clustering(embeddings, auto=True)
     print("Clustering...DONE")
 
-    # Step 4: Perform topic modelling
+    # Perform topic modelling
     abstracts = docs_base + docs_new
     topic_model = perform_topic_modelling(abstracts, reduced_embeddings, embedding_model, umap_model, hdbscan_model)
     print("ReRanking...DONE")
 
-    # 8️⃣ Relabel all clusters with LLM
+    # Relabel all clusters with LLM
     logging.info("Relabelling all clusters with LLM...")
     titles = titles_base + titles_new
     topic_model = perform_labelling(topic_model, titles)
 
-    logging.info(f"✅ Completed merge + relabel in {time.time() - t0:.1f}s")
+    logging.info(f"Completed merge + relabel in {time.time() - t0:.1f}s")
 
-    # Step 6: Generate labels using llm
     paper_id = ids_base + ids_new
     upload_cluster(topic_model, paper_id, embeddings)
     print("Uploading (clusters)...DONE")

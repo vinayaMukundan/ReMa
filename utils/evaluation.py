@@ -1,4 +1,3 @@
-# evaluation.py
 import os
 import re
 import json
@@ -149,22 +148,22 @@ def topic_coherence_cv(topic_words: Dict[Union[int, str], List[str]],
     mean_val = float(np.mean(vals)) if vals else float("nan")
     return {"c_v_mean": mean_val, "per_topic": per_topic}
 
-
-# ---- One-call evaluator ------------------------------------------------------------
 def tok(s: str):
     """Tokenize and remove stopwords for abstracts."""
     toks = re.findall(r"[a-zA-Z]{3,}", (s or "").lower())
     return [t for t in toks if t not in STOPS]
 
+# ---- One-call evaluator ------------------------------------------------------------
+
 def evaluate_pipeline(
-    X_umap: np.ndarray,       # pass your emb2d here
+    X_umap: np.ndarray,
     hdbscan_model,
     topic_model,
     abstracts: List[str],
     top_n_words: int = 10,
     ignore_noise: bool = True,
     save_json_path: str = "./eval_out/evaluation_results.json",
-    topic_labels: Optional[Dict[Union[int, str], str]] = None,   # <-- NEW
+    topic_labels: Optional[Dict[Union[int, str], str]] = None,
 ) -> Dict[str, Any]:
     """
     'topic_labels' maps topic_id -> human-readable name (LLM labels).
@@ -173,12 +172,12 @@ def evaluate_pipeline(
     out_dir = os.path.dirname(save_json_path) or "."
     os.makedirs(out_dir, exist_ok=True)
 
-    # 1) Intrinsic clustering metrics (exclude noise by default)
+    # Intrinsic clustering metrics (exclude noise by default)
     labels = getattr(hdbscan_model, "labels_", None)
     print("Calculating clustering_metrics")
     clustering_res = clustering_metrics(X_umap, labels, ignore_noise=ignore_noise) if labels is not None else {}
 
-    # 2) HDBSCAN stability
+    # HDBSCAN stability
     print("Calculating hdbscan_stability")
     stability_map = hdbscan_stability(hdbscan_model)
     stab_vals = list(stability_map.values())
@@ -193,20 +192,16 @@ def evaluate_pipeline(
         if stab_vals else {}
     )
 
-    # 3) Topics to words
     raw_topics = topic_model.get_topics() if hasattr(topic_model, "get_topics") else {}
     topic_words = _normalize_topic_words(raw_topics)
 
-    # 4) Tokenize abstracts
-    # docs_tokens = [simple_tokenize(ab) for ab in abstracts]
     print("Tokenizing abstracts...")
     docs_tokens = [tok(ab) for ab in abstracts]
-    # 5) Coherence + Diversity
+    # Coherence & Diversity
     print("Calculating Coherence & Diversity")
     coh = topic_coherence_cv(topic_words, docs_tokens, top_n=top_n_words)
     diversity = topic_diversity(topic_words, top_n=top_n_words)
 
-    # ---------- name mapping for readability ----------
     def _name_for_tid(tid):
         if topic_labels is None:
             return str(tid)
@@ -234,7 +229,7 @@ def evaluate_pipeline(
     results = {
         "clustering": clustering_res,
         "stability_summary": stability_summary,
-        "stability_per_cluster": stability_map,  # HDBSCAN cluster ids; separate from topic ids
+        "stability_per_cluster": stability_map,
         "topic_coherence_cv_mean": coh.get("c_v_mean", float("nan")),
         "topic_coherence_per_topic_id": per_topic_id,
         "topic_coherence_per_topic_name": per_topic_name,
@@ -257,12 +252,12 @@ def evaluate_pipeline(
     except Exception:
         pass
 
-    # Console output (short & human-readable)
+    # Console output
     print("[Eval] Clustering:", results.get("clustering"))
     print("[Eval] HDBSCAN stability summary:", results.get("stability_summary"))
     print("[Eval] Topic coherence (c_v mean):", results.get("topic_coherence_cv_mean"))
     print(f"[Eval] Topic diversity@{top_n_words}:", results.get(f"topic_diversity@{top_n_words}"))
-    # Show a few named topics for sanity
+    # Show a few named topics for sample
     sample_named = list(results["topic_coherence_per_topic_name"].items())[:5]
     print("[Eval] Sample named topics (c_v):", sample_named)
 

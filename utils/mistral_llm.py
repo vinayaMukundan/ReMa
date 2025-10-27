@@ -6,14 +6,13 @@ import heapq
 from collections import defaultdict
 from typing import List, Dict, Optional, Union
 
-# Silence HF tokenizers warning after forks
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
 # --- Ollama config ---
 OLLAMA_URL   = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
-OLLAMA_BIN   = os.getenv("OLLAMA_BIN", "/opt/homebrew/bin/ollama")  # your path
+OLLAMA_BIN   = os.getenv("OLLAMA_BIN", "/opt/homebrew/bin/ollama")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "mistral:instruct")
-CALL_TIMEOUT = int(os.getenv("OLLAMA_TIMEOUT", "90"))  # seconds
+CALL_TIMEOUT = int(os.getenv("OLLAMA_TIMEOUT", "90"))
 
 # Labels that are too generic—fallback to keywords if we get these
 GENERIC = {
@@ -305,7 +304,6 @@ def perform_labelling(topic_model, titles):
             except Exception:
                 name = out
 
-                # retry (stricter) if low quality
             if not name:
                 strict_desc = descs[i - 1] + "\nFocus on the scientific subject; avoid function words."
                 strict_prompt = _prompt_from_desc(strict_desc)

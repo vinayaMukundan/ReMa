@@ -1,6 +1,9 @@
+"""
+Main entry point to run the full ResearchMap pipeline.
+Loads data, performs clustering, topic modeling, LLM-based labelling, uploads clusters, and runs evaluation.
+"""
 from utils.eval_data_loading import load_data
 from utils.umap_hdbsc import perform_clustering
-from utils.store_embeddings import upload_embeddings
 from utils.reranking import perform_topic_modelling
 # from utils.llm_labels import perform_labelling
 from utils.mistral_llm import perform_labelling
@@ -8,6 +11,15 @@ from utils.store_cluster import upload_cluster
 from evaluation import evaluate_pipeline
 
 def main():
+    """
+    Runs the full pipeline:
+    - Load data and embeddings
+    - Perform dimensionality reduction and clustering
+    - Generate topic model and reranked keywords
+    - Label topics with LLM
+    - Upload clusters to database
+    - Evaluate clustering quality
+    """
     # Step 1: Load data
     embedding_model, embeddings, titles, abstracts, paper_id = load_data()
     print("Loading data...DONE")
@@ -18,27 +30,22 @@ def main():
     hdbscan_model, umap_model, reduced_embeddings = perform_clustering(embeddings, auto=True)
     print("Clustering...DONE")
 
-    # Step 3: embeddings ->DB
-    upload_embeddings(embeddings, paper_id)
-    print("Uploading (embeddings)...DONE")
-
-    # Step 4: Perform topic modelling
+    # Step 3: Perform topic modelling
     topic_model = perform_topic_modelling(abstracts, reduced_embeddings, embedding_model, umap_model, hdbscan_model)
     print("ReRanking...DONE")
 
-    # Step 5: Generate labels using llm
+    # Step 4: Generate labels using llm
     topic_model, labels = perform_labelling(topic_model, titles)
     print("Labelling...DONE")
 
-    # Step 6: Insert Cluster Information
+    # Step 5: Upload cluster information and mappings to PostgreSQL
     upload_cluster(topic_model, paper_id, embeddings, labels)
     print("Uploading (clusters)...DONE")
 
-    # Step 7: Visualize results
+    # Step 6: Visualize results
     print("Ready For Visualization...")
 
-    # Step 8: Evaluation
-    # --- Evaluation (minimal, non-invasive) ---
+    # Step 7: Evaluation
     print("Starting Evaluation...")
     _ = evaluate_pipeline(
         X_umap=reduced_embeddings,
@@ -48,7 +55,7 @@ def main():
         top_n_words=10,
         ignore_noise=True,
         save_json_path="./eval_out/evaluation_results.json",
-        topic_labels=labels,  # LLM-generated names
+        topic_labels=labels,
     )
 
 
