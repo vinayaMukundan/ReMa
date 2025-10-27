@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS public."PAPER"
     "J_JOURNAL" jsonb,
     "G_CLUSTER" character varying(80) COLLATE pg_catalog."default",
     "P_COORD" point,
-	"V_TITLE" vector(384),
+	--"V_TITLE" vector(384),
     "V_ABSTRACT" vector(768),
     "D_LAST_UPDT" timestamp without time zone,
     "B_DEL" boolean,
@@ -59,10 +59,10 @@ CREATE INDEX IF NOT EXISTS "IDX_PAPER_VABSTRACT"
 -- Index: IDX_PAPER_VTITLE
 
 -- DROP INDEX IF EXISTS public."IDX_PAPER_VTITLE";
-CREATE INDEX IF NOT EXISTS "IDX_PAPER_VTITLE"
-    ON public."PAPER" USING hnsw
-    ("V_TITLE" vector_l2_ops)
-    TABLESPACE pg_default; */
+--CREATE INDEX IF NOT EXISTS "IDX_PAPER_VTITLE"
+--    ON public."PAPER" USING hnsw
+--    ("V_TITLE" vector_l2_ops)
+--    TABLESPACE pg_default; */
 
 CREATE INDEX IF NOT EXISTS "IDX_PAPER_NYEAR" ON "PAPER"("N_YEAR")
 WHERE "B_DEL" = false;

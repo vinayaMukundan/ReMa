@@ -41,7 +41,8 @@ def handle_special_value(val: Any) -> Any:
 def InsertIntoTable(
         data: dict,
         conflict_column: str = None,
-        update_columns: list = None  # List of columns to update on conflict
+        update_columns: list = None,
+        batch_size: int = 1000
 ) -> None:
     """
     Inserts batch or single-row data into a PostgreSQL table using fast and safe batched inserts.
@@ -62,7 +63,6 @@ def InsertIntoTable(
     """
     conn = None
     cursor = None
-    batch_size = 1000
 
     try:
         conn = ConnectDB_RUN()
@@ -125,7 +125,7 @@ def InsertIntoTable(
         if conn:
             conn.close()
 
-def UpdateTable(data_list: Union[Dict, List[Dict]], chunk_size: int = 50_000) -> int:
+def UpdateTable(data_list: Union[Dict, List[Dict]], chunk_size: int = 2000) -> int:
     """
     Bulk update using UPDATE ... FROM (VALUES ...) with automatic chunking.
 
@@ -264,8 +264,8 @@ def UpdateTable(data_list: Union[Dict, List[Dict]], chunk_size: int = 50_000) ->
                     sql=query.as_string(cursor),
                     argslist=chunk,
                     template=None,
-                    page_size=500
-                    # page_size=len(chunk)
+                    #page_size=500
+                    page_size=len(chunk)
                 )
                 total_updated += cursor.rowcount
 
@@ -521,9 +521,6 @@ def GetData(
         # ----------------------------------------------------------------------
         # 9. EXECUTE
         # ----------------------------------------------------------------------
-        print("\n🔧 FINAL QUERY:")
-        print(query)
-        print("🔑 PARAMS:", params)
 
         cursor.execute(query, params)
 

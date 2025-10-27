@@ -219,6 +219,12 @@ def build_tsquery_safe(user_input: str) -> str:
 
     return expr
 
+def UpsertInChunks(df, chunk_size=2000):
+    for start in range(0, len(df), chunk_size):
+        df_chunk = df.iloc[start:start + chunk_size]
+        # Control ceiling on transaction for upsert.
+        InsertPapers(df_chunk)
+
 def clean_journal(journal_entry):
     """
     Cleans only the 'name' field inside a journal dict.
@@ -405,7 +411,7 @@ def PreProcessData(df):
         f"Final count: {initial_count:,} → {final_count:,} papers kept ({((final_count / initial_count) * 100):.1f}% retention)")
 
     df_cleaned = df_cleaned.reset_index(drop=True)
-    InsertPapers(df_cleaned)
+    UpsertInChunks(df_cleaned,chunk_size=2000)
 
     return df_cleaned
 
@@ -745,7 +751,8 @@ def InsertPapers(df) -> None:
             "T_URL", "N_YEAR", "D_PUB", "T_VENUE", "T_TITLE", "T_ABSTRACT",
             "N_CITN", "T_PUBTYP", "J_FOS", "J_AUTHOR", "J_JOURNAL", "P_COORD", "V_ABSTRACT",
             "D_LAST_UPDT", "B_DEL", "G_TXN_ID"
-        ]
+        ],
+        batch_size=1000
     )
 
 
@@ -824,7 +831,7 @@ def RefreshClusterData(df):
         "values": values
     }
 
-    da.InsertIntoTable(data, conflict_column="G_CLUSTER")
+    da.InsertIntoTable(data, conflict_column="G_CLUSTER",batch_size=1000)
 
     da.CallStoredProcedure("UPDATE_CLUSTER_CENTROIDS")
 
@@ -925,4 +932,3 @@ def KeywordSearch(searchInput):
         limit=limit
     )
     return df
-
