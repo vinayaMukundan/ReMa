@@ -1,4 +1,4 @@
-# Evaluation.py
+# evaluation.py
 import os
 import re
 import json
@@ -6,7 +6,7 @@ import numpy as np
 from typing import Dict, List, Any, Union, Optional
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
 
-EXTRA = {'et', 'al', 'using', 'based'}  # add domain-specific junk
+EXTRA = {"et", "and", "to", "for", "as", "of", "to", "is", "were", "al", "this", "was", "are", "is", "be", "been", "being", 'using', 'based', "mg", "ci", "95", "sd", "pm", "hz", "mm", "min", "max"}
 STOPS = ENGLISH_STOP_WORDS.union(EXTRA)
 
 from sklearn.metrics import (
@@ -51,7 +51,7 @@ def clustering_metrics(X: np.ndarray, labels: np.ndarray, ignore_noise: bool = T
         }
 
     return {
-        "silhouette": float(silhouette_score(Xm, lm)),
+        "silhouette": float(silhouette_score(Xm, lm, random_state=42)),
         "davies_bouldin": float(davies_bouldin_score(Xm, lm)),
         "calinski_harabasz": float(calinski_harabasz_score(Xm, lm)),
         "n_clusters": int(len(unique)),
@@ -110,6 +110,16 @@ def topic_diversity(topic_words: Dict[Union[int, str], List[str]], top_n: int = 
         return float("nan")
     unique = len(set(all_words))
     return unique / (len(topic_words) * top_n)
+# def topic_diversity(topic_words, top_n=10):
+#     used = []
+#     denom = 0
+#     for words in topic_words.values():
+#         take = words[:top_n]
+#         used.extend(take)
+#         denom += len(take)
+#     if denom == 0:
+#         return np.nan
+#     return len(set(used)) / denom
 
 def topic_coherence_cv(topic_words: Dict[Union[int, str], List[str]],
                        docs_tokens: List[List[str]],
@@ -165,9 +175,11 @@ def evaluate_pipeline(
 
     # 1) Intrinsic clustering metrics (exclude noise by default)
     labels = getattr(hdbscan_model, "labels_", None)
+    print("Calculating clustering_metrics")
     clustering_res = clustering_metrics(X_umap, labels, ignore_noise=ignore_noise) if labels is not None else {}
 
     # 2) HDBSCAN stability
+    print("Calculating hdbscan_stability")
     stability_map = hdbscan_stability(hdbscan_model)
     stab_vals = list(stability_map.values())
     stability_summary = (
@@ -187,12 +199,14 @@ def evaluate_pipeline(
 
     # 4) Tokenize abstracts
     # docs_tokens = [simple_tokenize(ab) for ab in abstracts]
+    print("Tokenizing abstracts...")
     docs_tokens = [tok(ab) for ab in abstracts]
     # 5) Coherence + Diversity
+    print("Calculating Coherence & Diversity")
     coh = topic_coherence_cv(topic_words, docs_tokens, top_n=top_n_words)
     diversity = topic_diversity(topic_words, top_n=top_n_words)
 
-    # ---------- NEW: name mapping for readability ----------
+    # ---------- name mapping for readability ----------
     def _name_for_tid(tid):
         if topic_labels is None:
             return str(tid)

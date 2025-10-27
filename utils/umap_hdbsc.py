@@ -1,6 +1,15 @@
 import numpy as np
 import umap
 import hdbscan
+from sklearn.metrics import silhouette_score, davies_bouldin_score
+
+def _quality_scores(X20, labels):
+    keep = labels >= 0
+    if keep.sum() < 2 or len(set(labels[keep])) < 2:
+        return None, None
+    sil = silhouette_score(X20[keep], labels[keep], metric="euclidean")
+    db  = davies_bouldin_score(X20[keep], labels[keep])
+    return sil, db
 
 def _pick_target_range(n_docs: int):
     """Size-aware target range for cluster count K."""
@@ -23,7 +32,7 @@ def _min_samples_by_size(n_docs: int):
 def _fit_umap_once(embeddings, n_neighbors, min_dist, metric="cosine", random_state=42):
     reducer = umap.UMAP(
         n_neighbors=n_neighbors,
-        n_components=15,
+        n_components=20,
         min_dist=min_dist,
         metric=metric,
         random_state=random_state,
@@ -89,7 +98,13 @@ def perform_clustering_auto(
             best = (cl, k, mcs)
 
         if K_min <= k <= K_max:
-            return cl, reducer, emb2d  # hit target range
+            sil, db = _quality_scores(emb2d, cl.labels_)
+            meets_band = (K_min <= k <= K_max)
+            meets_quality = (sil is not None and sil >= 0.30 and db <= 1.00)
+
+            if meets_band and meets_quality:
+                return cl, reducer, emb2d  # hit target range
+            best = (cl, k, mcs)
 
         if k > K_max:
             # too many clusters -> increase min_cluster_size

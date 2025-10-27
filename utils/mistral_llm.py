@@ -1,9 +1,8 @@
-# utils/mistralLLM.py
 import os
 import sys
-import time
 import re
 import requests
+import heapq
 from collections import defaultdict
 from typing import List, Dict, Optional, Union
 
@@ -28,7 +27,7 @@ GENERIC = {
 STOP = {"and","of","the","to","for","in","with","on","as","was","are","is","an","by","at"}
 
 def _clean_label(s: str) -> str:
-    s = (s or "").strip().splitlines()[0]              # keep first line only
+    s = (s or "").strip().splitlines()[0]              # keep the first line only
     s = re.sub(r"^\s*[\[\(]?\d+[\]\)]?:\s*", "", s)    # drop leading "0:", "[1]:"
     s = s.replace("_", " ")                             # underscores -> spaces
     s = re.sub(r"[^\w\s\-&/]", " ", s)                 # strip punctuation
@@ -159,79 +158,178 @@ def _ollama_generate(prompt: str, timeout=CALL_TIMEOUT) -> str:
     data = r.json()
     return (data.get("response") or "").strip()
 
-# -------------- main API --------------
+def topk_titles_by_topic_prob(topic_model, titles, top_k=12):
+    topics = getattr(topic_model, "topics_", None)
+    probs  = getattr(topic_model, "probabilities_", None)
+    if topics is None or probs is None:
+        raise ValueError("Need topic_model.topics_ and topic_model.probabilities_. "
+                         "Ensure calculate_probabilities=True during fit.")
 
-def perform_labelling(topic_model, abstracts, titles):
-    """
-    Rename all BERTopic topics using Ollama (Mistral) via HTTP API.
-    Performs logging, health checks, timeouts, retry, and normalization.
-    """
-    _ollama_healthcheck()
+    n = len(titles)
+    if len(topics) != n or probs.shape[0] != n:
+        raise ValueError("Mismatch: titles, topics_, probabilities_ length.")
 
-    topic_ids = _topic_ids(topic_model)
-    n = len(topic_ids)
-    print(f"[LLM] Topics to label: {n}")
+    # min-heaps per topic: store (strength, title); keep only top_k
+    heaps = defaultdict(list)
 
-    topics, probs = topic_model.transform(abstracts)
-    # topics[i] = cluster ID assigned to abstracts[i]
-    titles_by_tid = defaultdict(list)
+    for i, (title, tid) in enumerate(zip(titles, topics)):
+        if tid == -1:
+            continue  # skip outliers
+        s = float(probs[i, tid])  # membership strength for its assigned topic
+        h = heaps[tid]
+        if len(h) < top_k:
+            heapq.heappush(h, (s, title))
+        else:
+            # keep the largest top_k by popping the smallest
+            heapq.heappushpop(h, (s, title))
 
-    for title, tid in zip(titles, topics):
-        if tid == -1:  # skip outliers / unassigned docs
-            continue
-        titles_by_tid[tid].append(title)
+    # finalize: sort descending by strength
+    titles_by_tid = {
+        tid: [t for s, t in sorted(h, key=lambda x: x[0], reverse=True)]
+        for tid, h in heaps.items()
+    }
+    return titles_by_tid
 
-    # Build descriptors and show a preview of the first prompt
-    descs = [_topic_desc(topic_model, tid, top_k=12, titles=titles_by_tid)
-             for tid in topic_ids if tid in titles_by_tid]
-    prompts = [_prompt_from_desc(d) for d in descs]
-    if n:
-        preview = prompts[0].replace("\n", " ")[:240]
-        print(f"[LLM] First prompt preview: {preview}…")
+# Auto kill feature
+import subprocess, time, signal
+from contextlib import contextmanager
 
-    labels = {}
-    print("[LLM] Starting generation…")
-    for i, (tid, prompt) in enumerate(zip(topic_ids, prompts), start=1):
-        t0 = time.time()
-        sys.stdout.write(f"\r  → {i}/{len(topic_ids)} ");
-        sys.stdout.flush()
-
-        # first try
-        try:
-            out = _ollama_generate(prompt, timeout=CALL_TIMEOUT)
-        except Exception:
-            out = ""
-
-        try:
-            name = _clean_label(out)
-        except Exception:
-            name = out
-
-            # retry (stricter) if low quality
-        if not name:
-            strict_desc = descs[i - 1] + "\nFocus on the scientific subject; avoid function words."
-            strict_prompt = _prompt_from_desc(strict_desc)
-            try:
-                out2 = _ollama_generate(strict_prompt, timeout=CALL_TIMEOUT)
-            except Exception:
-                out2 = ""
-            name = _clean_label(out2)
-
-        # final fallback
-        if not name:
-            kws = [w for (w, _s) in (topic_model.get_topic(tid) or [])[:4]]
-            name = " ".join(w.capitalize() for w in kws) if kws else f"Topic {tid}"
-
-        labels[tid] = name
-        # dt = time.time() - t0
-        # sys.stdout.write(f"[{dt:.1f}s] {name[:40]}\033[K");
-        # sys.stdout.flush()
-    print()
-    # apply to model for viz
+def _ollama_is_up() -> bool:
     try:
-        topic_model.set_topic_labels(labels)
+        requests.get(f"{OLLAMA_URL}/api/version", timeout=2)
+        return True
+    except Exception:
+        return False
+
+def _start_ollama_server() -> subprocess.Popen:
+    # Start 'ollama serve' detached (quiet stdout/stderr if you like)
+    print(f"[LLM] Starting Ollama server: {OLLAMA_BIN} serve")
+    p = subprocess.Popen(
+        [OLLAMA_BIN, "serve"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.STDOUT,
+        preexec_fn=os.setsid if hasattr(os, "setsid") else None,  # mac/linux: own process group
+    )
+    # Wait for it to come up
+    for _ in range(50):
+        if _ollama_is_up():
+            print("[LLM] Ollama is up.")
+            return p
+        time.sleep(0.1)
+    # If we get here, startup failed
+    try:
+        p.terminate()
     except Exception:
         pass
+    raise RuntimeError("Ollama failed to start in time.")
 
-    # set_topic_labels + finish logs
-    return topic_model, labels
+def _stop_ollama_server(proc: subprocess.Popen):
+    # Try graceful SIGINT/SIGTERM
+    try:
+        if hasattr(os, "getpgid") and hasattr(os, "killpg"):
+            os.killpg(os.getpgid(proc.pid), signal.SIGINT)
+        else:
+            proc.terminate()
+    except Exception:
+        pass
+    # Give it a moment, then force kill if needed
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        try:
+            if hasattr(os, "getpgid") and hasattr(os, "killpg"):
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            else:
+                proc.kill()
+        except Exception:
+            pass
+    print("[LLM] Ollama server stopped.")
+
+@contextmanager
+def manage_ollama_server():
+    """Start Ollama if not running; stop it on exit if we started it."""
+    started_proc = None
+    already_running = _ollama_is_up()
+    try:
+        if not already_running:
+            started_proc = _start_ollama_server()
+        yield
+    finally:
+        # Always try to unload the model from memory
+        try:
+            _ollama_stop_model(OLLAMA_MODEL)
+        except Exception:
+            pass
+        # Only stop the server if we started it
+        if started_proc is not None:
+            _stop_ollama_server(started_proc)
+
+# -------------- main API --------------
+
+def perform_labelling(topic_model, titles):
+    with manage_ollama_server():
+        """
+        Rename all BERTopic topics using Ollama (Mistral) via HTTP API.
+        Performs logging, health checks, timeouts, retry, and normalization.
+        """
+        _ollama_healthcheck()
+
+        topic_ids = _topic_ids(topic_model)
+        n = len(topic_ids)
+        print(f"[LLM] Topics to label: {n}")
+
+        titles_by_tid = topk_titles_by_topic_prob(topic_model, titles, top_k=12)
+
+        # Build descriptors and show a preview of the first prompt
+        descs = [_topic_desc(topic_model, tid, top_k=12, titles=titles_by_tid)
+                 for tid in topic_ids if tid in titles_by_tid]
+        prompts = [_prompt_from_desc(d) for d in descs]
+        if n:
+            preview = prompts[0].replace("\n", " ")[:240]
+            print(f"[LLM] First prompt preview: {preview}…")
+
+        labels = {}
+        print("[LLM] Starting generation…")
+        for i, (tid, prompt) in enumerate(zip(topic_ids, prompts), start=1):
+            sys.stdout.write(f"\r  → {i}/{len(topic_ids)} ");
+            sys.stdout.flush()
+
+            # first try
+            try:
+                out = _ollama_generate(prompt, timeout=CALL_TIMEOUT)
+            except Exception:
+                out = ""
+
+            try:
+                name = _clean_label(out)
+            except Exception:
+                name = out
+
+                # retry (stricter) if low quality
+            if not name:
+                strict_desc = descs[i - 1] + "\nFocus on the scientific subject; avoid function words."
+                strict_prompt = _prompt_from_desc(strict_desc)
+                try:
+                    out2 = _ollama_generate(strict_prompt, timeout=CALL_TIMEOUT)
+                except Exception:
+                    out2 = ""
+                name = _clean_label(out2)
+
+            # final fallback
+            if not name:
+                kws = [w for (w, _s) in (topic_model.get_topic(tid) or [])[:4]]
+                name = " ".join(w.capitalize() for w in kws) if kws else f"Topic {tid}"
+
+            labels[tid] = name
+            # dt = time.time() - t0
+            # sys.stdout.write(f"[{dt:.1f}s] {name[:40]}\033[K");
+            # sys.stdout.flush()
+        print()
+        # apply to model for viz
+        try:
+            topic_model.set_topic_labels(labels)
+        except Exception:
+            pass
+
+        # set_topic_labels + finish logs
+        return topic_model, labels

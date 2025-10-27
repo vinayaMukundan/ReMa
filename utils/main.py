@@ -1,11 +1,11 @@
-from utils.data_loading import load_data
+from utils.eval_data_loading import load_data
 from utils.umap_hdbsc import perform_clustering
-from utils.store_2d_embeddings import upload_embeddings
-from utils.ReRanking import perform_topic_modelling
+from utils.store_embeddings import upload_embeddings
+from utils.reranking import perform_topic_modelling
 # from utils.llm_labels import perform_labelling
-from utils.mistralLLM import perform_labelling
+from utils.mistral_llm import perform_labelling
 from utils.store_cluster import upload_cluster
-from Evaluation import evaluate_pipeline
+from evaluation import evaluate_pipeline
 
 def main():
     # Step 1: Load data
@@ -27,7 +27,7 @@ def main():
     print("ReRanking...DONE")
 
     # Step 5: Generate labels using llm
-    topic_model, labels = perform_labelling(topic_model, abstracts, titles)
+    topic_model, labels = perform_labelling(topic_model, titles)
     print("Labelling...DONE")
 
     # Step 6: Insert Cluster Information
@@ -39,6 +39,7 @@ def main():
 
     # Step 8: Evaluation
     # --- Evaluation (minimal, non-invasive) ---
+    print("Starting Evaluation...")
     _ = evaluate_pipeline(
         X_umap=reduced_embeddings,
         hdbscan_model=hdbscan_model,
