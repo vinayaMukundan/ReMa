@@ -1,5 +1,5 @@
 from datetime import datetime, date
-from typing import Dict, Any, List, Union, Optional
+from typing import Dict, Any, List, Union, Optional, Tuple
 import pandas as pd
 import psycopg2
 from psycopg2 import sql, extras
@@ -36,15 +36,33 @@ def handle_special_value(val: Any) -> Any:
     elif isinstance(val, (date, datetime)):
         return val.isoformat() if not isinstance(val, (str,)) else val
     return val
-def InsertIntoTable(data: dict, conflict_column: str = None) -> None:
+
+
+def InsertIntoTable(
+        data: dict,
+        conflict_column: str = None,
+        update_columns: list = None,
+        batch_size: int = 1000
+) -> None:
     """
     Inserts batch or single-row data into a PostgreSQL table using fast and safe batched inserts.
-    Supports optional conflict resolution on a specified column.
-    Expects `data["values"]` to be in row-wise format (i.e., list of tuples/lists).
+
+    Supports:
+      - Single or batch inserts
+      - Conflict handling: ON CONFLICT (col) DO NOTHING
+      - Upserts: ON CONFLICT (col) DO UPDATE SET col = EXCLUDED.col, ...
+
+    Args:
+        data (dict): Must contain:
+            - 'table': str
+            - 'columns': List[str]  # column names
+            - 'values': List[List] or List[tuple]  # row-wise data
+        conflict_column (str): Column to check for conflict (e.g., primary key)
+        update_columns (list): Optional. If provided, performs UPSERT (DO UPDATE).
+                               If None, uses DO NOTHING.
     """
     conn = None
     cursor = None
-    batch_size = 1000
 
     try:
         conn = ConnectDB_RUN()
@@ -58,11 +76,26 @@ def InsertIntoTable(data: dict, conflict_column: str = None) -> None:
             columns=sql.SQL(', ').join(map(sql.Identifier, data["columns"]))
         )
 
-        # Add conflict resolution if specified
+        # Add ON CONFLICT clause if conflict_column is specified
         if conflict_column:
-            insert_query += sql.SQL(" ON CONFLICT ({conflict_col}) DO NOTHING").format(
-                conflict_col=sql.Identifier(conflict_column)
-            )
+            if update_columns:
+                # Build: DO UPDATE SET col = EXCLUDED.col
+                set_parts = [
+                    sql.SQL("{col} = EXCLUDED.{col}").format(col=sql.Identifier(col))
+                    for col in update_columns if col in data["columns"]
+                ]
+                if not set_parts:
+                    raise ValueError("No valid update_columns match the input columns.")
+
+                insert_query += sql.SQL(" ON CONFLICT ({conflict_col}) DO UPDATE SET ").format(
+                    conflict_col=sql.Identifier(conflict_column)
+                ) + sql.SQL(", ").join(set_parts)
+
+            else:
+                # Default: DO NOTHING
+                insert_query += sql.SQL(" ON CONFLICT ({conflict_col}) DO NOTHING").format(
+                    conflict_col=sql.Identifier(conflict_column)
+                )
 
         def process_row(row):
             return tuple(
@@ -92,7 +125,7 @@ def InsertIntoTable(data: dict, conflict_column: str = None) -> None:
         if conn:
             conn.close()
 
-def UpdateTable(data_list: Union[Dict, List[Dict]], chunk_size: int = 50_000) -> int:
+def UpdateTable(data_list: Union[Dict, List[Dict]], chunk_size: int = 2000) -> int:
     """
     Bulk update using UPDATE ... FROM (VALUES ...) with automatic chunking.
 
@@ -231,8 +264,8 @@ def UpdateTable(data_list: Union[Dict, List[Dict]], chunk_size: int = 50_000) ->
                     sql=query.as_string(cursor),
                     argslist=chunk,
                     template=None,
-                    page_size=500
-                    # page_size=len(chunk)
+                    #page_size=500
+                    page_size=len(chunk)
                 )
                 total_updated += cursor.rowcount
 
@@ -255,7 +288,6 @@ def _process_value(v: Any) -> Any:
     if isinstance(v, str):
         if v.upper() == 'NAT':
             return None
-        # Let psycopg2 handle quoting
     return v
 def DeleteFromTable(data):
     """
@@ -323,64 +355,30 @@ def GetData(
         columns: Optional[List[str]] = None,
         join_column: Optional[str] = None,
         filters: Optional[Dict[str, Union[str, List]]] = None,
-        search_query: Optional[str] = None,
+        search_query: Optional[Union[str, Tuple[str, str]]] = None,
         group_by: Optional[List[str]] = None,
         limit: Optional[int] = None,
         offset: Optional[int] = None,
         order_by: Optional[Dict[str, str]] = None
 ) -> List[Dict]:
-    """
-    Retrieves data from one or more PostgreSQL tables with full support for:
-     - Quoted identifiers (e.g., "G_PAPER", "P_CENTROID")
-     - Joins (INNER JOIN on join_column)
-     - Column aliasing: 'expr AS "alias"'
-     - Array/point indexing: 'P."P_COORD"[0] AS "X"'
-     - Filtering: =, IN, IS NULL, IS NOT NULL
-     - Full-text search via TSV_SEARCH
-     - GROUP BY, ORDER BY, LIMIT/OFFSET
-     - Automatic B_DEL = false filtering
-     - Case-sensitive column names (preserved)
-
-    This method is safe against identifier misquoting and works with both:
-     - Simple column names: "G_PAPER"
-     - Complex expressions: C."P_CENTROID"[0]
-
-    Parameters:
-        tables: List[str] - Table names (e.g., ["PAPER"], ["CLUSTER", "PAPER"])
-        columns: Optional[List[str]] - SELECT list (e.g., 'P."T_TITLE"', 'X(P."P_COORD") AS "X"')
-        join_column: Optional[str] - Column to join on (e.g., "G_CLUSTER")
-        filters: Optional[Dict] - WHERE conditions, e.g., {"V_ABSTRACT": "IS NULL"}
-        search_query: Optional[str] - Full-text search term
-        group_by: Optional[List[str]] - GROUP BY expressions
-        order_by: Optional[Dict[col, dir]] - e.g., {'"G_CLUSTER"': 'ASC'}
-        limit, offset: For pagination
-
-    Returns:
-        List[Dict]: Each row as a dict; vector/point columns auto-parsed
-    """
-    conn = ConnectDB_RUN()  # Your DB connection function
+    conn = ConnectDB_RUN()
     cursor = None
     try:
         cursor = conn.cursor()
 
         # ----------------------------------------------------------------------
-        # 1. DEFAULT FILTERS: Automatically add "B_DEL" = false for all tables
-        #    Uses table alias (first letter uppercase): C."B_DEL", P."B_DEL"
+        # 1. DEFAULT FILTERS: B_DEL = false
         # ----------------------------------------------------------------------
         if filters is None:
             filters = {}
         for table in tables:
-            alias = table[0].upper()  # Use first letter: CLUSTER → C, PAPER → P
-            key = f'{alias}."B_DEL"'  # e.g., C."B_DEL"
+            alias = table[0].upper()
+            key = f'{alias}."B_DEL"'
             if key not in filters:
-                filters[key] = False  # Hide deleted records
+                filters[key] = False
 
         # ----------------------------------------------------------------------
         # 2. BUILD SELECT CLAUSE
-        #    Handles:
-        #      - Simple cols: "G_PAPER" → becomes "G_PAPER"
-        #      - Aliased: 'C."P_CENTROID"[0] AS "X"'
-        #      - Prevents double-quoting: ""X"" → "X"
         # ----------------------------------------------------------------------
         if columns is None:
             select_clause = "*"
@@ -388,90 +386,75 @@ def GetData(
             select_parts = []
             for col in columns:
                 if " AS " in col:
-                    # Split into expression and alias at last " AS "
                     last_as = col.rfind(" AS ")
                     expr = col[:last_as].strip()
                     alias = col[last_as + 4:].strip()
-
-                    # Clean alias: remove surrounding quotes if present
                     if len(alias) > 2 and alias.startswith('"') and alias.endswith('"'):
-                        alias = alias[1:-1]  # '"X"' → 'X'
-
-                    # Append: {expr} AS "{clean_alias}"
-                    # User is responsible for correct quoting in expr
+                        alias = alias[1:-1]
                     select_parts.append(f'{expr} AS "{alias}"')
                 else:
-                    # Raw column: pass through exactly (e.g., P."P_COORD"[0])
                     select_parts.append(col)
             select_clause = ", ".join(select_parts)
 
         # ----------------------------------------------------------------------
         # 3. BUILD FROM & JOIN CLAUSE
-        #    Single table: "PAPER" AS P
-        #    Multiple: INNER JOIN with ON condition
-        #    Auto-adds join_column to SELECT if missing (ensures GROUP BY works)
         # ----------------------------------------------------------------------
         if len(tables) == 1:
             alias = tables[0][0].upper()
             from_clause = f'"{tables[0]}" AS {alias}'
-            if search_query:
-                from_clause += ', to_tsquery(%s) AS query'
         else:
             if not join_column:
-                raise ValueError("join_column is required for multiple tables")
-
+                raise ValueError("join_column required for multiple tables")
             aliases = [t[0].upper() for t in tables]
-            from_clause_parts = [
-                f'"{table}" AS {alias}' for table, alias in zip(tables, aliases)
-            ]
+            from_clause_parts = [f'"{table}" AS {alias}' for table, alias in zip(tables, aliases)]
             from_clause = " INNER JOIN ".join(from_clause_parts)
             from_clause += f' ON {aliases[0]}."{join_column}" = {aliases[1]}."{join_column}"'
 
-            if search_query:
-                from_clause += ', to_tsquery(%s) AS query'
-
-            # Auto-add join_column to SELECT if not already included
-            # Ensures it's available for GROUP BY or client use
             base_columns = []
             for c in columns:
-                if " AS " in c:
-                    base = c.split(" AS ")[0].strip().strip('"')
-                else:
-                    base = c.strip().strip('"')
+                base = c.split(" AS ")[0].strip().strip('"') if " AS " in c else c.strip().strip('"')
                 base_columns.append(base)
-
             if join_column not in base_columns:
                 primary_alias = aliases[0]
                 select_clause = f'{primary_alias}."{join_column}", {select_clause}'
 
         # ----------------------------------------------------------------------
         # 4. BUILD WHERE CLAUSE
-        #    - Simple keys: "V_ABSTRACT" → quoted → "V_ABSTRACT"
-        #    - Complex keys: C."B_DEL" → (C."B_DEL")
-        #    - Special: "SPATIAL_BBOX" → adds && box(...) condition
-        #    - Supports: =, IN, IS NULL, IS NOT NULL
         # ----------------------------------------------------------------------
         where_parts = []
         params = []
 
+        # Handle search_query: (mode, expr)
         if search_query:
-            params.append(f'{search_query}')
+            if isinstance(search_query, tuple):
+                mode, expr = search_query
+                if mode == "raw":
+                    # For full search: inject via to_tsquery('english', %s)
+                    from_clause += ", to_tsquery('english', %s) AS query"
+                    params.append(expr)
+                elif mode == "param":
+                    # For live search: also use to_tsquery
+                    from_clause += ", to_tsquery('english', %s) AS query"
+                    params.append(expr)
+            else:
+                # Fallback
+                from_clause += ", to_tsquery('english', %s) AS query"
+                params.append(search_query)
+
+            where_parts.append('"TSV_SEARCH" @@ query')
 
         for key, value in filters.items():
             if key == "SPATIAL_BBOX":
                 if isinstance(value, (list, tuple)) and len(value) == 4:
                     x1, y1, x2, y2 = map(float, value)
-                    # Use <@: "point is contained in box"
                     where_parts.append('P."P_COORD" <@ box(point(%s, %s), point(%s, %s))')
                     params.extend([x1, y1, x2, y2])
                 continue
 
-            #Handle raw SQL conditions
             if key.startswith("__raw__"):
-                where_parts.append(value)  # Value is full SQL fragment
+                where_parts.append(value)
                 continue
 
-            # Handle regular column filters
             if '.' in key:
                 parts = key.split('.', 1)
                 table_alias = parts[0].upper()
@@ -494,31 +477,21 @@ def GetData(
                 where_parts.append(f"{condition} = %s")
                 params.append(value)
 
-        if search_query:
-            where_parts.append('"TSV_SEARCH" @@ query')
-
         where_clause = " AND ".join(where_parts) if where_parts else None
 
         # ----------------------------------------------------------------------
-        # 5. BUILD GROUP BY CLAUSE
-        #    - Simple: "G_CLUSTER" → "G_CLUSTER"
-        #    - Complex: C."P_CENTROID"[0] → (C."P_CENTROID"[0])
-        #    Avoids "could not identify equality operator for type point"
+        # 5. GROUP BY, ORDER BY, LIMIT
         # ----------------------------------------------------------------------
         group_clause = ""
         if group_by:
             group_parts = []
             for col in group_by:
                 if '.' in col or '"' in col or '[' in col:
-                    group_parts.append(f'({col})')  # Safe wrap
+                    group_parts.append(f'({col})')
                 else:
-                    group_parts.append(f'"{col}"')  # Quote simple
+                    group_parts.append(f'"{col}"')
             group_clause = " GROUP BY " + ", ".join(group_parts)
 
-        # ----------------------------------------------------------------------
-        # 6. BUILD ORDER BY CLAUSE
-        #    Same logic: parentheses for complex, quotes for simple
-        # ----------------------------------------------------------------------
         order_clause = ""
         if order_by:
             order_parts = []
@@ -529,9 +502,6 @@ def GetData(
                     order_parts.append(f'"{col}" {direction.upper()}')
             order_clause = " ORDER BY " + ", ".join(order_parts)
 
-        # ----------------------------------------------------------------------
-        # 7. LIMIT / OFFSET
-        # ----------------------------------------------------------------------
         limit_clause = ""
         if limit is not None:
             limit_clause = f" LIMIT {limit}"
@@ -539,7 +509,7 @@ def GetData(
                 limit_clause += f" OFFSET {offset}"
 
         # ----------------------------------------------------------------------
-        # 8. FINAL QUERY CONSTRUCTION
+        # 8. FINAL QUERY
         # ----------------------------------------------------------------------
         query = f"SELECT {select_clause} FROM {from_clause}"
         if where_clause:
@@ -549,41 +519,25 @@ def GetData(
         query += order_clause + limit_clause
 
         # ----------------------------------------------------------------------
-        # 9. EXECUTE & FETCH
+        # 9. EXECUTE
         # ----------------------------------------------------------------------
-        cursor.execute(query, params)
-        print(query)
-        print(params)
 
-        # Get result column names
+        cursor.execute(query, params)
+
         column_names = [desc[0] for desc in cursor.description]
         rows = cursor.fetchall()
 
-        # ----------------------------------------------------------------------
-        # 10. PROCESS RESULTS INTO LIST OF DICTIONARIES
-        #     Auto-convert known types:
-        #       V_* → vector string → list[float]
-        #       P_* → point string → tuple(x,y)
-        #       arrays → list
-        # ----------------------------------------------------------------------
         result = []
         for row in rows:
             row_dict = {}
             for i, col_name in enumerate(column_names):
                 value = row[i]
-
-                # Parse vector columns: "[0.1,0.2]" → [0.1, 0.2]
                 if col_name.startswith("V_") and isinstance(value, str):
                     try:
                         cleaned = value.strip("[]")
-                        if cleaned:
-                            value = [float(x.strip()) for x in cleaned.split(",")]
-                        else:
-                            value = []
+                        value = [float(x.strip()) for x in cleaned.split(",")] if cleaned else []
                     except Exception:
                         value = []
-
-                # Parse point columns: "(x,y)" → (x, y)
                 elif col_name.startswith("P_") and isinstance(value, str):
                     try:
                         cleaned = value.strip("()")
@@ -591,22 +545,16 @@ def GetData(
                         value = tuple(coords) if len(coords) == 2 else None
                     except Exception:
                         value = None
-
-                # Convert database arrays/lists to Python lists
                 elif isinstance(value, (list, tuple)) and not isinstance(value, str):
                     value = list(value)
-
                 row_dict[col_name] = value
             result.append(row_dict)
 
         return result
 
     except Exception as e:
-        # Propagate error for caller to handle
         raise e
-
     finally:
-        # Always clean up resources
         if cursor:
             cursor.close()
         if conn:

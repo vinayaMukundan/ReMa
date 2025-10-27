@@ -1,5 +1,5 @@
 """
-Main entry point to run the full ResearchMap pipeline.
+Main entry point to run the full ReMa pipeline.
 Loads data, performs clustering, topic modeling, LLM-based labelling, uploads clusters, and runs evaluation.
 """
 from utils.eval_data_loading import load_data

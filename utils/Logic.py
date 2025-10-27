@@ -44,6 +44,186 @@ def resolve_ambiguous_caps(input_list):
 
     return resolved
 
+# ---------------------------------------------------------------------
+# build_tsquery_safe(user_input: str) -> str
+# Converts user input into a valid PostgreSQL tsquery expression string.
+# Handles prefix mode, logic, phrases, negation, hyphenated words.
+# Safe for paper titles.
+# ---------------------------------------------------------------------
+def build_tsquery_safe(user_input: str) -> str:
+    """
+    Converts user input into a valid PostgreSQL tsquery expression string.
+    Applies :* to all terms by default for robust matching (including full search).
+    Handles:
+      - "phrases" → ('a' <-> 'b')
+      - -term, !term → !'term'
+      - !!term → treated as term (double negation)
+      - || → |
+      - Long inputs → converted to phrase-like proximity search
+    """
+    if not user_input or not user_input.strip():
+        return "'dummy'"
+
+    text = user_input.strip()
+
+    # Detect and strip prefix mode marker (for live search only)
+    is_prefix_mode = False
+    if text.startswith("__PREFIX_MODE__"):
+        is_prefix_mode = True
+        text = text.replace("__PREFIX_MODE__", "", 1).strip()
+        if not text:
+            return "'dummy'"
+
+    # Replace || with | early
+    text = re.sub(r'\|\|', '|', text)
+
+    # Check balanced parentheses
+    def is_balanced(s):
+        count = 0
+        for char in s:
+            if char == '(':
+                count += 1
+            elif char == ')':
+                count -= 1
+                if count < 0:
+                    return False
+        return count == 0
+
+    has_unbalanced_parens = not is_balanced(text)
+
+    # Detect structured intent
+    has_logic = bool(re.search(r'[&|!-]', text))
+    has_quotes = '"' in text
+    has_prefix = ':*' in text
+    has_grouping = '(' in text or ')' in text
+
+    # If unbalanced → fallback to plain text (no logic)
+    if has_unbalanced_parens:
+        has_logic = False
+        has_grouping = False
+
+    # 🔍 Fallback: If long input and no operators, treat as phrase
+    words = re.findall(r'\w+(?:-\w+)*', text)
+    if len(words) > 4 and not (has_logic or has_quotes or has_grouping):
+        inner = " <-> ".join(f"'{word.lower()}'" for word in words)
+        return f"({inner})"
+
+    # Extract quoted phrases
+    phrases = []
+    def phrase_repl(match):
+        phrases.append(match.group(1))
+        return f"__PHRASE_{len(phrases)-1}__"
+    text_with_placeholders = re.sub(r'"([^"]+)"', phrase_repl, text)
+
+    # Tokenize
+    tokens = re.findall(
+        r'''
+        \w+(?:-\w+)*:\* |           # word:* (prefix)
+        \w+(?:-\w+)* |              # word, multi-word
+        "[^"]*" |                   # "quoted phrase" (should be replaced)
+        [()] |                      # single paren
+        [&|!] |                     # &, |, !
+        -\w+ |                      # -term
+        __PHRASE_\d+__              # phrase placeholder
+        '''.strip(), text_with_placeholders, re.VERBOSE
+    )
+
+    processed = []
+
+    i = 0
+    while i < len(tokens):
+        token = tokens[i].strip()
+
+        # Handle phrases
+        if token.startswith('__PHRASE_'):
+            match = re.match(r'__PHRASE_(\d+)__', token)
+            if not match:
+                i += 1
+                continue
+            try:
+                idx = int(match.group(1))
+                if 0 <= idx < len(phrases):
+                    words_in_phrase = phrases[idx].split()
+                    if words_in_phrase:
+                        inner = " <-> ".join(f"'{w.lower()}'" for w in words_in_phrase)
+                        processed.append(f"({inner})")
+            except Exception:
+                pass
+            i += 1
+            continue
+
+        # Handle prefix
+        if ':*' in token:
+            base = re.sub(r':*\*+$', '', token)
+            processed.append(f"'{base.lower()}':*")
+
+        # Handle double negation: !!term
+        elif token == '!!' and i + 1 < len(tokens):
+            next_token = tokens[i + 1].strip()
+            if next_token not in ['&', '|', '!', '(', ')'] and not next_token.startswith('-'):
+                processed.append(f"'{next_token.lower()}':*")  # treat as positive
+                i += 1
+            else:
+                processed.append("'dummy'")
+        elif token == '!':
+            if i + 1 < len(tokens):
+                next_token = tokens[i + 1].strip()
+                if next_token not in ['&', '|', '!', '(', ')'] and not next_token.startswith('-'):
+                    processed.append(f"!'{next_token.lower()}'")
+                    i += 1
+                else:
+                    processed.append('!')
+            else:
+                processed.append('!')
+        elif token == '&':
+            processed.append('&')
+        elif token == '|':
+            processed.append('|')
+        elif token == '(':
+            processed.append('(')
+        elif token == ')':
+            processed.append(')')
+        elif token.startswith('-') and len(token) > 1:
+            word = token[1:]
+            processed.append(f"!'{word.lower()}'")
+        else:
+            # All other words get :* by default — even in full search
+            processed.append(f"'{token.lower()}':*")
+
+        i += 1
+
+    if not processed:
+        return "'dummy'"
+
+    # Join with & where no operator exists
+    cleaned = []
+    prev = None
+    for item in processed:
+        if item in ['&', '|', '!']:
+            cleaned.append(item)
+        elif prev and prev not in ['&', '|', '!', '('] and item != ')':
+            cleaned.append('&')
+            cleaned.append(item)
+        else:
+            cleaned.append(item)
+        prev = item
+
+    expr = " ".join(cleaned)
+
+    # Balance parentheses
+    open_count = expr.count('(') - expr.count(')')
+    if open_count > 0:
+        expr += ')' * open_count
+    elif open_count < 0:
+        expr = '(' * (-open_count) + expr
+
+    return expr
+
+def UpsertInChunks(df, chunk_size=2000):
+    for start in range(0, len(df), chunk_size):
+        df_chunk = df.iloc[start:start + chunk_size]
+        # Control ceiling on transaction for upsert.
+        InsertPapers(df_chunk)
 
 def clean_journal(journal_entry):
     """
@@ -62,104 +242,157 @@ def clean_journal(journal_entry):
     else:
         return {'name': None}
 
-
-# -----------------------------
-# Main Preprocessing Function
-# -----------------------------
 def PreProcessData(df):
     """
-    Clean and filter paper data based on quality and completeness criteria.
+    Clean and filter paper data with detailed logging of removals at each step.
+    Emojis have been removed for compatibility.
     """
+    initial_count = len(df)
+    current_df = df.copy()
+
+    print(f"Starting preprocessing with {initial_count:,} papers\n")
 
     def _remove_duplicates(df):
         """Remove duplicate papers by paperId"""
-        print("Removing duplicate papers...")
-        num_duplicates = df.duplicated(subset='paperId').sum()
-        print(f"Found {num_duplicates} duplicate papers")
-        return df.drop_duplicates(subset='paperId', keep='first')
+        print("Step: Removing duplicate papers...")
+        n_before = len(df)
+        result = df.drop_duplicates(subset='paperId', keep='first')
+        n_after = len(result)
+        removed = n_before - n_after
+        print(f"   → Removed {removed:,} duplicate{'s' if removed != 1 else ''}")
+        print(f"   → Remaining: {n_after:,}\n")
+        return result
 
     def _clean_journal_names(df):
         """Clean journal names while preserving full dict structure"""
-        print("Cleaning journal names...")
+        print("Step: Cleaning journal names...")
+        n_before = len(df)
         df['journal'] = df['journal'].progress_apply(clean_journal)
+        n_after = len(df)
+        print(f"   → Cleaned journal entries (no removal)")
+        print(f"   → Remaining: {n_after:,}\n")
         return df
 
     def _convert_dates(df):
         """Convert publicationDate to datetime format"""
-        print("Converting publicationDate to datetime...")
+        print("Step: Converting publication dates to datetime...")
+        n_before = len(df)
         df = df.copy()
         df.loc[:, 'publicationDate'] = pd.to_datetime(df['publicationDate'], errors='coerce').replace(pd.NaT, None)
+        n_after = len(df)
+        print(f"   → Converted dates (invalid → None)")
+        print(f"   → Remaining: {n_after:,}\n")
         return df
 
     def _filter_missing_data(df):
-        """Remove rows with missing or empty key fields"""
-        print("Filtering out missing/empty fields...")
-        mask = (
-                df['abstract'].isna() |
-                (df['abstract'] == '') |
-                df['year'].isna() |
-                (df['year'] == '') |
-                df['s2FieldsOfStudy'].isna() |
-                (df['s2FieldsOfStudy'] == '') |
-                df['journal'].apply(lambda x: not (isinstance(x, dict) and 'name' in x))
-        )
-        return df[~mask]
+        """Remove rows with missing or empty key fields — with detailed logging"""
+        print("Step: Filtering out missing/empty key fields...")
+        n_before = len(df)
+
+        # Check each condition separately
+        abstract_missing = df['abstract'].isna() | (df['abstract'] == '')
+        year_missing = df['year'].isna() | (df['year'] == '')
+        fos_missing = df['s2FieldsOfStudy'].isna() | (df['s2FieldsOfStudy'] == '')
+        journal_invalid = df['journal'].apply(lambda x: not (isinstance(x, dict) and 'name' in x))
+
+        # Log breakdown
+        print(f"   → Abstract missing/empty: {abstract_missing.sum():,}")
+        print(f"   → Year missing/empty: {year_missing.sum():,}")
+        print(f"   → Fields of Study missing: {fos_missing.sum():,}")
+        print(f"   → Journal info invalid: {journal_invalid.sum():,}")
+
+        # Combine all conditions
+        mask = abstract_missing | year_missing | fos_missing | journal_invalid
+        removed_total = mask.sum()
+        result = df[~mask]
+        n_after = len(result)
+
+        print(f"   → Total removed: {removed_total:,}")
+        print(f"   → Remaining: {n_after:,}\n")
+
+        return result
 
     def _filter_abstract_length(df):
         """Remove abstracts too short or too long"""
-        print("Filtering abstracts by length...")
+        print("Step: Filtering abstracts by length (250–4000 chars)...")
+        n_before = len(df)
         abstract_len = df['abstract'].str.len()
         mask = ~abstract_len.between(250, 4000)
-        return df[~mask]
+        result = df[~mask]
+        n_after = len(result)
+        removed = n_before - n_after
+        print(f"   → Removed {removed:,} with invalid abstract length")
+        print(f"   → Remaining: {n_after:,}\n")
+        return result
 
     def _batch_language_filter(df, batch_size=1000):
         """Batched language detection using langid.py"""
-        print("Detecting non-English abstracts in batches...")
-        n = len(df)
+        print("Step: Detecting non-English abstracts...")
+        n_before = len(df)
         is_non_english = []
 
-        with tqdm(total=n, desc="LangDetect Progress", ncols=80, unit="text") as pbar:
-            for i in range(0, n, batch_size):
+        with tqdm(total=n_before, desc="LangDetect", ncols=80, unit="paper") as pbar:
+            for i in range(0, n_before, batch_size):
                 batch = df['abstract'].iloc[i:i + batch_size].tolist()
                 results = [langid.classify(text)[0] != 'en' for text in batch if isinstance(text, str)]
+                results += [True] * (len(batch) - len(results))  # pad
                 is_non_english.extend(results)
                 pbar.update(len(batch))
 
-        if len(is_non_english) < n:
-            is_non_english += [True] * (n - len(is_non_english))
-
+        df = df.copy()
         df['is_non_english'] = is_non_english
-        return df[~df['is_non_english']].drop(columns=['is_non_english'])
+        result = df[~df['is_non_english']].drop(columns=['is_non_english'])
+        n_after = len(result)
+        removed = n_before - n_after
+        print(f"   → Removed {removed:,} non-English abstracts")
+        print(f"   → Remaining: {n_after:,}\n")
+        return result
 
     def _filter_unfinished_abstracts(df):
         """Remove abstracts that don't end with proper punctuation"""
-        print("Filtering unfinished abstracts...")
+        print("Step: Filtering unfinished abstracts (no ending punctuation)...")
+        n_before = len(df)
         ends_with = df['abstract'].str[-2:]
         mask = ~ends_with.str.contains(r'[.?!]', regex=True, na=False)
-        return df[~mask]
+        result = df[~mask]
+        n_after = len(result)
+        removed = n_before - n_after
+        print(f"   → Removed {removed:,} with unfinished abstracts")
+        print(f"   → Remaining: {n_after:,}\n")
+        return result
 
     def _filter_pattern(df):
         """Combined pattern filtering using vectorized .str.contains()"""
-        print("Filtering abstracts by pattern...")
+        print("Step: Filtering abstracts by suspicious patterns...")
+        n_before = len(df)
 
         patterns = {
-            'url': r'https?://|www\.',
-            'dots': r'(?:\.{4,}|\s*\.\s*){4,}',
-            'copyright': r'copyright ©'
+            'URLs': r'https?://|www\.',
+            'Excessive dots': r'(?:\.{4,}|\s*\.\s*){4,}',
+            'Copyright': r'copyright ©'
         }
+
+        total_removed_mask = pd.Series([False] * len(df), index=df.index)
 
         for label, pattern in patterns.items():
             mask = df['abstract'].str.contains(pattern, case=False, regex=True, na=False)
-            print(f"{label}: {mask.sum()} matches found")
-            df = df[~mask]
+            matched_count = mask.sum()
+            if matched_count > 0:
+                print(f"   → {label}: {matched_count:,} matches found")
+            total_removed_mask |= mask
 
-        return df
+        result = df[~total_removed_mask]
+        n_after = len(result)
+        removed = n_before - n_after
+        print(f"   → Total removed by patterns: {removed:,}")
+        print(f"   → Remaining: {n_after:,}\n")
+        return result
 
     # -----------------------------
     # Chained Pipeline Using .pipe()
     # -----------------------------
     df_cleaned = (
-        df.pipe(_remove_duplicates)
+        current_df.pipe(_remove_duplicates)
         .pipe(_convert_dates)
         .pipe(_filter_missing_data)
         .pipe(_filter_abstract_length)
@@ -170,17 +403,19 @@ def PreProcessData(df):
     )
 
     # -----------------------------
-    # Final Cleanup
+    # Final Summary
     # -----------------------------
+    final_count = len(df_cleaned)
+    print(f"Preprocessing complete.")
+    print(
+        f"Final count: {initial_count:,} → {final_count:,} papers kept ({((final_count / initial_count) * 100):.1f}% retention)")
+
     df_cleaned = df_cleaned.reset_index(drop=True)
+    UpsertInChunks(df_cleaned,chunk_size=2000)
 
-    InsertPapers(df_cleaned)
-
+    return df_cleaned
 
 def GetPapersByCluster(clusterID):
-    """
-    Fetch all papers from a specific cluster, ordered by citation count.
-    """
     tables = ["PAPER"]
     columns = [
         '"G_PAPER"',
@@ -211,25 +446,26 @@ def GetPapersByCluster(clusterID):
 
 
 def GetPaperDetails(paperID):
-    tables = ["PAPER"]
+    tables = ["CLUSTER", "PAPER"]
     columns = [
-        '"G_PAPER"',
-        '"T_URL"',
-        '"N_YEAR"',
-        '"D_PUB"',
-        '"T_VENUE"',
-        '"T_TITLE"',
-        '"T_ABSTRACT"',
-        '"N_CITN"',
-        '"T_PUBTYP"',
-        '"J_FOS"',
+        'P."G_PAPER"',
+        'P."T_URL"',
+        'P."N_YEAR"',
+        'P."D_PUB"',
+        'P."T_VENUE"',
+        'P."T_TITLE"',
+        'P."T_ABSTRACT"',
+        'P."N_CITN"',
+        'P."T_PUBTYP"',
+        'P."J_FOS"',
         '(SELECT string_agg(author->>\'name\', \'; \') FROM jsonb_array_elements("J_AUTHOR") AS author) AS "J_AUTHOR"',
-        '"J_JOURNAL"',
-        '"G_CLUSTER"',
+        'P."J_JOURNAL"',
+        'P."G_CLUSTER"',
+        'C."T_GEN_NM"',
         '"P_COORD"[0] AS "X_COORD"',
         '"P_COORD"[1] AS "Y_COORD"'
     ]
-    join_column = None
+    join_column = "G_CLUSTER"
     filters = {"G_PAPER": paperID}
     df = da.GetData(tables, columns, join_column, filters)
     return df
@@ -283,15 +519,15 @@ def GetCoOrdinates(level, clusterIDs, bbox, minyear=None, maxyear=None):
         columns = [
             'P."G_PAPER"',
             'P."T_TITLE"',
-            'P."P_COORD"[0] AS "X_COORD"',  # x coordinate
-            'P."P_COORD"[1] AS "Y_COORD"',  # y coordinate
-            'C."T_GEN_NM"',  #cluster name
-            'C."G_CLUSTER"',  #clusterID
-            'P."P_COORD" <-> C."P_CENTROID" AS "DISTANCE"'  # 2D distance
+            'P."P_COORD"[0] AS "X_COORD"',
+            'P."P_COORD"[1] AS "Y_COORD"',
+            'C."T_GEN_NM"',
+            'C."G_CLUSTER"',
+            'P."P_COORD" <-> C."P_CENTROID" AS "DISTANCE"'
         ]
 
         join_column = "G_CLUSTER"
-        # Add cluster filter if provided
+
         if clusterIDs:
             filters["P.G_CLUSTER"] = clusterIDs
         order_by = {'DISTANCE': 'ASC'}
@@ -304,7 +540,7 @@ def GetCoOrdinates(level, clusterIDs, bbox, minyear=None, maxyear=None):
             search_query=None,
             group_by=None,
             order_by=order_by,
-            limit=None  # Let Python handle 200 per cluster
+            limit=None
         )
 
         # Limit to 200 per cluster
@@ -328,13 +564,13 @@ def GetCoOrdinates(level, clusterIDs, bbox, minyear=None, maxyear=None):
             'C."G_CLUSTER"'
         ]
         join_column = "G_CLUSTER"
-        # Optional: filter by cluster
+
         if clusterIDs:
             filters["P.G_CLUSTER"] = clusterIDs
 
         if bbox:
             filters["SPATIAL_BBOX"] = bbox
-        # Fetch up to 10k points
+
         df = da.GetData(
             tables=tables,
             columns=columns,
@@ -343,7 +579,7 @@ def GetCoOrdinates(level, clusterIDs, bbox, minyear=None, maxyear=None):
             search_query=None,
             group_by=None,
             order_by=None,
-            limit=10000
+            limit=None
         )
     return df
 
@@ -374,6 +610,7 @@ def GetSystemStats():
         print(f"Error fetching system stats: {e}")
         return {}
 
+
 def GetClusterSummary(cluster_id: str) -> dict:
     try:
 
@@ -398,6 +635,7 @@ def GetClusterSummary(cluster_id: str) -> dict:
             "G_CLUSTER": cluster_id
         }
 
+
 def GetFilteredPapers(paperIDs, minyear=None, maxyear=None):
     tables = ["PAPER", "CLUSTER"]
     columns = [
@@ -405,7 +643,8 @@ def GetFilteredPapers(paperIDs, minyear=None, maxyear=None):
         '"T_TITLE"',
         '"P_COORD"[0] AS "X_COORD"',
         '"P_COORD"[1] AS "Y_COORD"',
-        '"T_GEN_NM"'
+        '"T_GEN_NM"',
+        '"N_YEAR"'
     ]
     join_column = "G_CLUSTER"
 
@@ -415,7 +654,7 @@ def GetFilteredPapers(paperIDs, minyear=None, maxyear=None):
         "G_PAPER": paperIDs
     }
 
-    # Handle year range safely
+    # Handle year range
     if minyear is not None and maxyear is not None:
         filters["__raw__N_YEAR"] = f""""N_YEAR" BETWEEN {minyear} AND {maxyear}"""
     elif minyear is not None:
@@ -459,37 +698,41 @@ def GetNewAbstracts():
 
 def InsertPapers(df) -> None:
     """
-    Prepares and inserts paper data into the PostgreSQL database.
-    Cleans data, serializes JSON fields, and inserts in row-wise format.
+    Prepares and inserts or upserts paper data into the PostgreSQL database.
+    On conflict (G_PAPER), updates specified fields and sets G_TXN_ID to 'UPSERT'.
     """
 
     columns = [
         "G_PAPER", "T_URL", "N_YEAR", "D_PUB", "T_VENUE", "T_TITLE", "T_ABSTRACT",
-        "N_CITN", "T_PUBTYP", "J_FOS", "J_AUTHOR", "J_JOURNAL",
+        "N_CITN", "T_PUBTYP", "J_FOS", "J_AUTHOR", "J_JOURNAL", "P_COORD", "V_ABSTRACT",
         "D_LAST_UPDT", "B_DEL", "G_TXN_ID"
     ]
 
     now = datetime.now()
-    dummy_id = 'DUMMYid'
+
+    txn_id = 'UPSERT'
+
     row_count = len(df)
 
     values = [
         [
-            df.at[i, 'paperId'] if Arch.is_valid(df.at[i, 'paperId']) else None,
-            df.at[i, 'url'] if Arch.is_valid(df.at[i, 'url']) else None,
-            int(df.at[i, 'year']) if Arch.is_valid(df.at[i, 'year']) else None,
-            df.at[i, 'publicationDate'] if Arch.is_valid(df.at[i, 'publicationDate']) else None,
-            df.at[i, 'venue'] if Arch.is_valid(df.at[i, 'venue']) else None,
-            df.at[i, 'title'] if Arch.is_valid(df.at[i, 'title']) else None,
-            df.at[i, 'abstract'] if Arch.is_valid(df.at[i, 'abstract']) else None,
-            int(df.at[i, 'citationCount']) if Arch.is_valid(df.at[i, 'citationCount']) else None,
-            df.at[i, 'publicationTypes'] if Arch.is_valid(df.at[i, 'publicationTypes']) else None,
-            Arch.safe_json(df.at[i, 's2FieldsOfStudy']),
-            Arch.safe_json(df.at[i, 'authors']),
-            Arch.safe_json(df.at[i, 'journal']),
-            now,
+            df.iloc[i]['paperId'] if Arch.is_valid(df.iloc[i]['paperId']) else None,
+            df.iloc[i]['url'] if Arch.is_valid(df.iloc[i]['url']) else None,
+            int(df.iloc[i]['year']) if Arch.is_valid(df.iloc[i]['year']) else None,
+            df.iloc[i]['publicationDate'] if Arch.is_valid(df.iloc[i]['publicationDate']) else None,
+            df.iloc[i]['venue'] if Arch.is_valid(df.iloc[i]['venue']) else None,
+            df.iloc[i]['title'] if Arch.is_valid(df.iloc[i]['title']) else None,
+            df.iloc[i]['abstract'] if Arch.is_valid(df.iloc[i]['abstract']) else None,
+            int(df.iloc[i]['citationCount']) if Arch.is_valid(df.iloc[i]['citationCount']) else None,
+            df.iloc[i]['publicationTypes'] if Arch.is_valid(df.iloc[i]['publicationTypes']) else None,
+            Arch.safe_json(df.iloc[i]['s2FieldsOfStudy']),
+            Arch.safe_json(df.iloc[i]['authors']),
+            Arch.safe_json(df.iloc[i]['journal']),
+            None,
+            None,
+            datetime.now(),
             False,
-            dummy_id
+            txn_id
         ]
         for i in range(row_count)
     ]
@@ -500,7 +743,17 @@ def InsertPapers(df) -> None:
         "values": values
     }
 
-    da.InsertIntoTable(data, conflict_column="G_PAPER")
+    # Perform UPSERT
+    da.InsertIntoTable(
+        data,
+        conflict_column="G_PAPER",
+        update_columns=[
+            "T_URL", "N_YEAR", "D_PUB", "T_VENUE", "T_TITLE", "T_ABSTRACT",
+            "N_CITN", "T_PUBTYP", "J_FOS", "J_AUTHOR", "J_JOURNAL", "P_COORD", "V_ABSTRACT",
+            "D_LAST_UPDT", "B_DEL", "G_TXN_ID"
+        ],
+        batch_size=1000
+    )
 
 
 def RefreshClusterData(df):
@@ -516,8 +769,8 @@ def RefreshClusterData(df):
     Bulk update PAPER table with G_CLUSTER, P_COORD, D_LAST_UPDT, G_TXN_ID.
     Uses new UpdateTable with bulk VALUES and proper point handling.
     """
-    current_time = datetime.now()  # Or datetime.now(), but UTC recommended
-    transactionID = 'DUMMYid'
+    current_time = datetime.now()
+    transactionID = 'UPDATECOORDS'
 
     def _prepare_row(row):
         coords = row['CoOrdinates']
@@ -547,13 +800,14 @@ def RefreshClusterData(df):
     # Apply transformation
     batch_data = df.swifter.progress_bar(False).apply(_prepare_row, axis=1).tolist()
 
-    # Perform bulk update (auto-chunked inside UpdateTable)
+    # Perform bulk update auto-chunked
     updated_count = da.UpdateTable(batch_data, chunk_size=50_000)
 
     print(f"[UpdatePapers] Successfully updated {updated_count} papers "
           f"with cluster ID and coordinates.")
 
     unique_clusters = df.drop_duplicates(subset=['clusterID'], keep='first')
+    transactionID = 'INSERTCLUSTER'
 
     values = [
         [
@@ -577,18 +831,16 @@ def RefreshClusterData(df):
         "values": values
     }
 
-    da.InsertIntoTable(data, conflict_column="G_CLUSTER")
+    da.InsertIntoTable(data, conflict_column="G_CLUSTER",batch_size=1000)
 
     da.CallStoredProcedure("UPDATE_CLUSTER_CENTROIDS")
 
 
 def UpdateEmbeddingData(df, chunkSize):
-    """
-    Updated to work with new bulk UpdateTable.
-    """
+
     current_time = datetime.now()
-    transactionID = "DUMMYid"
-    # Example row
+    transactionID = "UPDATEEMBEDDING"
+
     print("DataFrame dtypes:")
     print(df.dtypes)
 
@@ -602,13 +854,11 @@ def UpdateEmbeddingData(df, chunkSize):
     print("\nCurrent_time type in _prepare_row:")
     print(repr(datetime.now()), type(datetime.now()))
 
-    # Extract data as list of lists
     values = []
     for _, row in df.iterrows():
         vec = row['abstractVector']
         paper_id = row['paperId']
 
-        # Each row: [V_ABSTRACT, D_LAST_UPDT, G_TXN_ID, G_PAPER]
         values.append([vec, current_time, transactionID, paper_id])
 
     data = {
@@ -616,8 +866,8 @@ def UpdateEmbeddingData(df, chunkSize):
         "columns": ["V_ABSTRACT", "D_LAST_UPDT", "G_TXN_ID"],
         "values": values,
         "where": {
-            "G_PAPER": "%s",  # ← dynamic (from values)
-            "B_DEL": False  # ← static (added to WHERE)
+            "G_PAPER": "%s",
+            "B_DEL": False
         }
     }
 
@@ -626,39 +876,59 @@ def UpdateEmbeddingData(df, chunkSize):
 
 
 def KeywordSearch(searchInput):
-    # Build year filter as raw SQL condition
+    print(f"[INPUT] submit={searchInput.submit}, keyword={repr(searchInput.keyword)}")
+
+    safe_keyword = searchInput.keyword.replace("'", "''").strip()
+
+    if not searchInput.submit:
+        final_input = f"__PREFIX_MODE__ {safe_keyword}"
+        try:
+            expr = build_tsquery_safe(final_input)
+            search_query = ("param", expr)
+            print(f"[DEBUG] tsquery expr: {repr(expr)}")
+        except Exception as e:
+            print(f"[ERROR] build_tsquery_safe failed: {e}")
+            search_query = ("param", "'dummy'")
+    else:
+        try:
+            expr = build_tsquery_safe(safe_keyword)
+            search_query = ("raw", expr)
+            print(f"[DEBUG] tsquery expr: {repr(expr)}")
+        except Exception as e:
+            print(f"[ERROR] build_tsquery_safe failed: {e}")
+            search_query = ("raw", "'dummy'")
+
+    # Filters
+    filters = {"G_CLUSTER": "IS NOT NULL"}
     year_conditions = []
     if hasattr(searchInput, 'minyear') and searchInput.minyear is not None:
         year_conditions.append(f'"N_YEAR" >= {int(searchInput.minyear)}')
     if hasattr(searchInput, 'maxyear') and searchInput.maxyear is not None:
         year_conditions.append(f'"N_YEAR" <= {int(searchInput.maxyear)}')
 
-    year_filter = " AND ".join(year_conditions)
-    filters = {"G_CLUSTER": "IS NOT NULL"}
+    if year_conditions:
+        filters["__raw__YEAR_FILTER"] = " AND ".join(year_conditions)
 
-    if year_filter:
-        filters["__raw__YEAR_FILTER"] = year_filter
-
-    if searchInput.submit:
-        df = da.GetData(
-            tables=["PAPER"],
-            columns=['"G_PAPER"', '"T_TITLE"', '"T_VENUE"', '"N_YEAR"', '"T_URL"',
-                     'ts_rank("TSV_SEARCH", query) AS rank'],
-            join_column=None,
-            filters=filters,
-            search_query=searchInput.keyword,
-            group_by=None,
-            order_by={"rank": "DESC"},
-            limit=None)
+    # Columns and limit
+    columns_rank = 'ts_rank("TSV_SEARCH", query) AS rank'
+    if not searchInput.submit:
+        columns = ['"G_PAPER"', '"T_TITLE"', columns_rank]
+        limit = 10
     else:
-        df = da.GetData(
-            tables=["PAPER"],
-            columns=['"G_PAPER"', '"T_TITLE"', 'ts_rank("TSV_SEARCH", query) AS rank'],
-            join_column=None,
-            filters=filters,
-            search_query=searchInput.keyword + ':*',
-            group_by=None,
-            order_by={"rank": "DESC"},
-            limit=10)
+        columns = [
+            '"G_PAPER"', '"T_TITLE"', '"T_VENUE"', '"N_YEAR"', '"T_URL"',
+            columns_rank
+        ]
+        limit = None
 
+    df = da.GetData(
+        tables=["PAPER"],
+        columns=columns,
+        join_column=None,
+        filters=filters,
+        search_query=search_query,
+        group_by=None,
+        order_by={"rank": "DESC"},
+        limit=limit
+    )
     return df
