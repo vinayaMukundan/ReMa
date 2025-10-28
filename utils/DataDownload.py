@@ -13,7 +13,6 @@ def ImportDataFromAPI():
 
     # Search query
     query = 'schizophrenia'
-    query = query.replace(" ", "_")
 
     # Initialize directories
     #create_query_directories(query)
