@@ -1,29 +1,59 @@
 <template>
-
+  <!-- App Root -->
   <div id="app">
 
-<!-- Intro / Floating screen -->
-<!-- <transition name="intro-slide">
-    <div v-if="showIntro" class="intro-overlay" aria-modal="true" role="dialog">
-      <div class="intro-card">
-        <div class="intro-eyebrow">reaserch Maps</div>
-        <h1 class="intro-h1">Vinaya Mukundan</h1>
+    <!-- <RemaLogo v-if="!showResultsOnly && !showAboutPage" /> -->
 
-        <button class="intro-btn" type="button" @click="onIntroStart">
-          Get started
-        </button>
+
+
+    <!-- Splash (moved to component) -->
+    <SplashCard
+      :visible="showSplash"
+      @update:visible="val => (showSplash = val)"
+      :dontShowAgain="dontShowAgain"
+      @update:dontShowAgain="val => (dontShowAgain = val)"
+      :splash="splash"
+      :loading="splashLoading"
+      :error="splashError"
+      @retry="fetchSplash"
+      @close="closeSplash"
+    />
+
+    <!-- About Overlay (kept here; uses same fade/lift names if you have global CSS elsewhere) -->
+    <transition name="fade">
+      <div v-if="showAbout" class="splash-overlay" aria-modal="true" role="dialog">
+        <div class="splash-backdrop"></div>
+
+        <transition name="lift">
+          <div v-show="showAbout" class="splash-card">
+            <button class="splash-close" @click="closeAbout" aria-label="Close">✕</button>
+
+            <header class="splash-header">
+              <div class="splash-eyebrow">ReMa</div>
+              <h1 class="splash-title">About</h1>
+              <p class="splash-subtitle">
+                This is a website to showcase research papers. It is created by
+                <strong>Vinaya Mukundan</strong>, <strong>Rohan Cheriyan</strong>, and <strong>Vinayak Biju</strong>.
+              </p>
+            </header>
+
+            <footer class="splash-footer">
+              <span></span>
+              <button class="btn big primary" @click="closeAbout">Close</button>
+            </footer>
+          </div>
+        </transition>
       </div>
-    </div>
-  </transition> -->
-
-
-
+    </transition>
 
     <!-- Main Search View (HOME) -->
-    <div v-if="!showResultsOnly" class="main-view">
-      <h1 class="app-title">---Research Maps---</h1>
+    <div v-if="!showResultsOnly && !showAboutPage" class="main-view">
 
+      <!-- Search bar + live suggestions -->
       <div class="search-section">
+
+        <RemaLogo/>
+
         <div class="search-container search-elev">
           <input
             v-model="searchQuery"
@@ -31,7 +61,7 @@
             @keyup.enter.prevent.stop="onSearch"
             @focus="showLiveResults = true"
             @blur="hideLiveResults"
-            placeholder="Search research papers..."
+            placeholder="Search"
             class="search-bar modern"
             ref="searchInput"
           />
@@ -64,131 +94,266 @@
         </div>
       </div>
 
-      <aside class="left-rail">
-        <div class="year-card">
-        <div class="year-row">
-            <span>Years</span>
-            <strong>{{ yearStart }}–{{ yearEnd }}</strong>
-        </div>
-          <!-- Dual handle (two inputs on same track) -->
-          <div class="range-wrap">
-            <input type="range" min="2000" max="2025" v-model.number="yearStart" @input="onYearInput" />
-            <input type="range" min="2000" max="2025" v-model.number="yearEnd"   @input="onYearInput" />
-          </div>
-        </div>
-      </aside>
-
       <!-- Chart visible on first load (HOME CHART) -->
       <section class="home-chart">
         <DeckGlChart
           ref="chartRef"
+          @isolate-mode-change="handleIsolateChange"
           :isSearchActive="false"
-          :data="chartData"
           :loading="loading"
           :year-start="yearStart"
           :year-end="yearEnd"
-          @zoom-change="handleZoomChange"
-          @level-change="handleLevelChange"
         />
       </section>
+
+      <!-- Floating Action Buttons (bottom-left) -->
+      <div
+        class="fab-stack"
+        style="
+          position: fixed;
+          left: 20px;
+          bottom: 20px;
+          display: grid;
+          gap: 12px;
+          z-index: 1800;
+        "
+        aria-label="Quick actions"
+      >
+        <!-- 1) Years slider -->
+        <button
+          v-if="!isIsolateMode"
+          class="fab"
+          title="Years filter"
+          @click="toggleYearPanel"
+          style="
+            width: 56px; height: 56px; border-radius: 50%;
+            display: grid; place-items: center;
+            background: linear-gradient(rgb(14 165 233 / 0%), rgb(37 99 235 / 52%));
+            color: #fff; border: 1px solid rgba(255,255,255,0.18);
+            box-shadow: 0 10px 24px rgba(2,8,23,.45), inset 0 1px 0 rgba(255,255,255,.25);
+            cursor: pointer;
+          "
+          aria-label="Open years slider"
+        >
+          🎚️
+        </button>
+
+        <!-- 2) Trend chart -->
+        <button
+          class="fab"
+          title="Publication trend chart"
+          @click="openTrendChart"
+          style="
+            width: 56px; height: 56px; border-radius: 50%;
+            display: grid; place-items: center;
+            background: linear-gradient(rgb(34 197 94 / 0%), rgb(22 163 74 / 60%));
+            color: #fff; border: 1px solid rgba(255,255,255,0.18);
+            box-shadow: 0 10px 24px rgba(2,8,23,.45), inset 0 1px 0 rgba(255,255,255,.25);
+            cursor: pointer;
+          "
+          aria-label="Open publication trend chart"
+        >
+          📈
+        </button>
+
+        <!-- 3) About (open as separate page) -->
+        <button
+          class="fab"
+          title="About ReMa"
+          @click="openAboutPage"
+          style="
+            width: 56px; height: 56px; border-radius: 50%;
+            display: grid; place-items: center;
+            background: linear-gradient(rgb(167 139 250 / 0%), rgb(124 58 237 / 56%));
+            color: #fff; border: 1px solid rgba(255,255,255,0.18);
+            box-shadow: 0 10px 24px rgba(2,8,23,.45), inset 0 1px 0 rgba(255,255,255,.25);
+            cursor: pointer;
+          "
+          aria-label="Open about page"
+        >
+          ℹ️
+        </button>
+      </div>
+
+      <!-- Year range popup panel -->
+      <transition name="fade">
+        <div
+          v-if="showYearPanel"
+          class="year-card"
+          style="position: fixed; left: 20px; bottom: 100px;"
+          ref="yearCard"
+          id="year-card"
+        >
+          <div class="year-row">
+            <span>Years</span>
+            <strong>{{ yearStart }}–{{ yearEnd }}</strong>
+          </div>
+          <div class="range-wrap">
+            <input
+              type="range"
+              min="2015"
+              max="2025"
+              v-model.number="yearStart"
+              @input="onYearInput"
+            />
+            <input
+              type="range"
+              min="2015"
+              max="2025"
+              v-model.number="yearEnd"
+              @input="onYearInput"
+            />
+          </div>
+          <div style="display:flex; gap:8px; margin-top:10px;">
+            <button class="btn" @click="resetYears">Reset</button>
+            <button class="btn primary" @click="toggleYearPanel">Done</button>
+          </div>
+        </div>
+      </transition>
     </div>
 
     <!-- Results View -->
-    <div v-else class="results-view">
+    <div v-else-if="showResultsOnly" class="results-view">
       <div class="results-header">
         <button class="back-button" @click="returnToSearch">
-          ← Back to Search
+          Back to Search
         </button>
-        <h2>Results for "{{ searchQuery }}"</h2>
-        <h2>Number of papers for this search :"{{ searchPaperIds.length }}" </h2>
+        <h2>Found "{{ searchPaperIds.length }}" papers for "{{ searchQuery }}" </h2>
       </div>
 
-      <!-- Split layout: 30% list / 70% chart -->
-      <div class="results-layout"> 
+      <div class="results-layout">
+        <!-- Results list -->
+        <aside class="results-list">
+          <div class="list-toolbar"></div>
+          <ul class="search-results">
+            <li
+              v-for="result in searchResults"
+              :key="result.id || result.PaperID || result.paperId"
+              class="result-item card-elev"
+              @click="highlightResult(result)"
+              :class="{ selected: (selectedPaperId && (selectedPaperId === (result.id || result.PaperID || result.paperId))) }"
+            >
+              <h3 class="result-title">{{ result.title || result.Title }}</h3>
+              <div class="result-row">
+                <span v-if="result.authors" class="result-meta">
+                  Authors: {{ result.authors.join(', ') }}
+                </span>
+                <span v-if="result.year" class="result-meta">Year: {{ result.year }}</span>
+              </div>
+              <p v-if="result.abstract" class="result-abstract">
+                {{ result.abstract.substring(0, 220) }}<span v-if="result.abstract.length > 220">…</span>
+              </p>
+            </li>
+          </ul>
+        </aside>
 
-
-
-
-  <aside class="results-list">
-  <!-- slider header -->
-  <div class="list-toolbar">
-    <!-- <label class="toolbar-label">
-      Highlight size
-      <input
-        type="range"
-        min="2"
-        max="12"
-        step="1"
-        v-model.number="ringWidth"
-        class="toolbar-range"
-      />
-    </label> -->
-  </div>
-
-  <ul class="search-results">
-    <li
-      v-for="result in searchResults"
-      :key="result.id || result.PaperID || result.paperId"
-      class="result-item card-elev"
-      @click="highlightResult(result)"  
-      :class="{ selected: (selectedPaperId && (selectedPaperId === (result.id || result.PaperID || result.paperId))) }"
-    >
-      <h3 class="result-title">{{ result.title || result.Title }}</h3>
-      <div class="result-row">
-        <span v-if="result.authors" class="result-meta">
-          Authors: {{ result.authors.join(', ') }}
-        </span>
-        <span v-if="result.year" class="result-meta">Year: {{ result.year }}</span>
-      </div>
-      <p v-if="result.abstract" class="result-abstract">
-        {{ result.abstract.substring(0, 220) }}<span v-if="result.abstract.length > 220">…</span>
-      </p>
-    </li>
-  </ul>
-</aside>
-
-
-
+        <!-- Results chart -->
         <section class="results-chart">
           <DeckGlChart
             ref="chartRef"
             :isSearchActive="true"
             :paperIds="searchPaperIds"
-            :data="chartData"
             :loading="loading"
             :year-start="yearStart"
             :year-end="yearEnd"
-
-            :selectedPaperId="selectedPaperId"    
-            :ring-width="ringWidth"                
-            :ring-offset="ringOffset" 
-
-            @zoom-change="handleZoomChange"
-            @level-change="handleLevelChange"
-
+            :selectedPaperId="selectedPaperId"
+            :ring-width="ringWidth"
+            :ring-offset="ringOffset"
           />
         </section>
       </div>
     </div>
 
+    <!-- About Page -->
+    <div v-else class="about-view">
+      <header class="about-header">
+        <button class="back-button" @click="goHome">Back</button>
+        <h2>About</h2>
+      </header>
+      
+      <main class="about-main">
+    <header>
+      <h1><strong>ReMa</strong> (Research Maps)</h1>
+      <p>
+        <strong>ReMa</strong> is a scalable and interactive system designed to support semantic exploration of scientific research through clustering-based visualization. It enables users to navigate large collections of academic publications as a spatial map, where each paper is represented as a data point organized by semantic similarity.
+      </p>
+    </header>
+
+    <section id="repository">
+      <h2>Project Repository</h2>
+      <p>
+        Explore the source code and documentation on GitHub:
+        <a href="https://github.com/Vinayak-biju/ResearchMap" target="_blank" rel="noopener noreferrer">
+          github.com/Vinayak-biju/ResearchMap
+        </a>
+      </p>
+    </section>
+
+    <section id="team">
+      <h2>Project Team</h2>
+      <h3>M.Sc. Data Science — Practical Project, 2024/25</h3>
+      <ul>
+        <li>
+          <strong>Vinaya Mukundan</strong> — <strong>Frontend Design, Development &amp; Visualization, Quality Control</strong>
+        </li>
+        <li>
+          <strong>Rohan Jojy Cherian</strong> — <strong>Backend Engineering, Database Optimization, Product Management</strong>
+        </li>
+        <li>
+          <strong>Vinayak Biju</strong> — <strong>Clustering Pipeline, Model Evaluation, DevOps</strong>
+        </li>
+      </ul>
+    </section>
+
+    <section id="supervisors">
+      <h2>Supervisors</h2>
+      <ul>
+        <li><strong>Prof. Dr. Christin Seifert</strong></li>
+        <li><strong>Pius Kern</strong> — <strong>University of Marburg</strong></li>
+      </ul>
+    </section>
+  </main>
+
+
+
+
+
+
+
+
+    </div>
+
+    <!-- Global loading + error banners -->
     <div v-if="isLoading" class="loading-overlay">
       <div class="loading-spinner"></div>
       <p>Searching...</p>
     </div>
+
     <div v-if="error" class="error-message">{{ error }}</div>
   </div>
 </template>
 
 <script>
-import { ref, onMounted } from 'vue';
+import { ref } from 'vue';
 import DeckGlChart from './components/DeckGlChart.vue';
+import SplashCard from './components/SplashCard.vue';
+import trendChartUrl from '@/assets/publication_trend_chart.png';
+import RemaLogo from '@/components/RemaLogo.vue';
+
+const SPLASH_KEY = 'splashSeen';
+localStorage.setItem('Isolate-Cluster-Papers', String(false));
 
 export default {
   name: 'App',
-  components: { DeckGlChart },
+  components: { DeckGlChart, SplashCard ,RemaLogo  },
 
   data() {
     return {
+      isIsolateMode: false,
+
+      showYearPanel: false,
+      showAboutPage: false,
+
       searchQuery: "",
       searchResults: [],
       liveSearchResults: [],
@@ -208,48 +373,162 @@ export default {
       // IDs for search-activated chart
       searchPaperIds: [],
 
-      // allow existing props bindings
-      // chartData: [],
+      // chart bindings
       loading: false,
-      yearStart: 2000,
+      yearStart: 2015,
       yearEnd: 2025,
-      showIntro: true,   // ← start with the floating screen visible
 
-      selectedPaperId: null,   // <— clicked result to highlight on chart
-      ringWidth: 4,            // <— ring stroke thickness (px)
-      ringOffset: 8            // <— ring radius offset from point (px)
-    }
+      selectedPaperId: null,
+      ringWidth: 4,
+      ringOffset: 8,
+
+      // Splash state (now used by SplashCard)
+      showSplash: false,
+      splashLoading: false,
+      splashError: null,
+      splash: {
+        totalPapers: null,
+        totalClusters: null,
+        yearRange: { min: null, max: null },
+        avgPapersPerCluster: null,
+        uniqueFosDomains: null
+      },
+      dontShowAgain: true,
+
+      // About overlay flag used above
+      showAbout: false
+    };
   },
 
   methods: {
-    highlightResult(result) {
-    const id =
-      result.id ??
-      result.paperId ??
-      result.PAPER_ID ??
-      result.PaperID ??
-      null;
-
-    if (!id) return;
-
-    this.selectedPaperId = id;
-
-    // Ask the chart to gently center on that paper if it’s rendered
-    this.$refs.chartRef?.focusPaperById?.(id); // non-breaking; chart method added below
-  },
-
-
-    onIntroStart() {
-      // Slide the intro up (transition handles the animation)
-      this.showIntro = false;
+    toggleYearPanel() {
+      this.showYearPanel = !this.showYearPanel;
     },
+    handleIsolateChange(val) {
+      this.isIsolateMode = !!val;
+    },
+    syncIsolateFlag() {
+      this.isIsolateMode = localStorage.getItem('Isolate-Cluster-Papers') === 'true';
+    },
+
+    onYearInput() {
+      if (this.yearStart > this.yearEnd) {
+        const t = this.yearStart;
+        this.yearStart = this.yearEnd;
+        this.yearEnd = t;
+      }
+      this.$refs.chartRef?.updateYearRange?.(this.yearStart, this.yearEnd);
+    },
+
+    resetYears() {
+      this.yearStart = 2015;
+      this.yearEnd = 2025;
+      this.$refs.chartRef?.updateYearRange?.(this.yearStart, this.yearEnd);
+    },
+
+    openAboutPage() {
+      this.showAboutPage = true;
+      this.showResultsOnly = false;
+      this.showLiveResults = false;
+    },
+
+    closeAbout() {
+      this.showAbout = false;
+    },
+
+    goHome() {
+      this.showAboutPage = false;
+      this.showResultsOnly = false;
+    },
+
+    returnToSearch() {
+      this.showResultsOnly = false;
+      this.searchResults = [];
+      this.searchQuery = "";
+      this.showLiveResults = false;
+      this.searchPaperIds = [];
+      this.showAboutPage = false;
+    },
+
+    openTrendChart() {
+      if (typeof window !== 'undefined') {
+        const win = window.open(trendChartUrl, '_blank', 'noopener');
+        if (!win) {
+          const a = document.createElement('a');
+          a.href = trendChartUrl;
+          a.target = '_blank';
+          a.rel = 'noopener';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        }
+      }
+    },
+
+    shouldShowSplash() {
+      try {
+        return !localStorage.getItem(SPLASH_KEY);
+      } catch {
+        return true;
+      }
+    },
+
+    markSplashSeen() {
+      try {
+        if (this.dontShowAgain) localStorage.setItem(SPLASH_KEY, '1');
+        else localStorage.removeItem(SPLASH_KEY);
+      } catch { /* ignore */ }
+    },
+
+    closeSplash() {
+      this.markSplashSeen();
+      this.showSplash = false;
+    },
+
+    async fetchSplash() {
+      this.splashLoading = true;
+      this.splashError = null;
+      try {
+        const res = await fetch('http://127.0.0.1:5000/api/splash', { method: 'GET' });
+        if (!res.ok) {
+          const t = await res.text().catch(() => '');
+          throw new Error(`HTTP ${res.status}${t ? ` – ${t}` : ''}`);
+        }
+        const json = await res.json();
+        this.splash = {
+          totalPapers: Number(json.totalPapers ?? 0),
+          totalClusters: Number(json.totalClusters ?? 0),
+          yearRange: { min: json.yearRange?.min ?? null, max: json.yearRange?.max ?? null },
+          avgPapersPerCluster: Number(json.avgPapersPerCluster ?? 0),
+          uniqueFosDomains: Number(json.uniqueFosDomains ?? 0)
+        };
+      } catch (err) {
+        this.splashError = `Failed to load system stats. ${err?.message || ''}`.trim();
+      } finally {
+        this.splashLoading = false;
+      }
+    },
+
+    highlightResult(result) {
+      const paper_id = result.PaperID ?? null;
+      if (!paper_id) return;
+
+      this.selectedPaperId = paper_id;
+      this.$refs.chartRef?.focusPaperById?.(paper_id);
+
+      const chart = this.$refs.chartRef;
+      if (chart?.showTooltipAt) {
+        chart.openPaperSidebar(paper_id);
+      }
+    },
+
     triggerLiveSearch() {
       if (this.isLoading || this.searchInFlight || this.showResultsOnly) {
         clearTimeout(this.liveSearchTimeout);
         return;
       }
-      const q = this.searchQuery.trim();
-      if (q.length < 3) {
+      const query = this.searchQuery.trim();
+      if (query.length < 3) {
         clearTimeout(this.liveSearchTimeout);
         this.liveAbortController?.abort?.();
         this.liveAbortController = null;
@@ -261,12 +540,12 @@ export default {
     },
 
     async fetchLiveResults() {
-      const q = this.searchQuery.trim();
-      if (this.isLoading || this.searchInFlight || this.showResultsOnly || q.length < 3) return;
+      const query = this.searchQuery.trim();
+      if (this.isLoading || this.searchInFlight || this.showResultsOnly || query.length < 3) return;
 
       const now = Date.now();
-      if (this.lastLiveQuery === q && now - this.lastLiveAt < 500) return;
-      this.lastLiveQuery = q;
+      if (this.lastLiveQuery === query && now - this.lastLiveAt < 500) return;
+      this.lastLiveQuery = query;
       this.lastLiveAt = now;
 
       try {
@@ -279,7 +558,7 @@ export default {
           signal: this.liveAbortController.signal,
           body: JSON.stringify({
             searchMode: 'K',
-            keyword: q,
+            keyword: query,
             submit: true,
             limit: 10
           })
@@ -342,9 +621,8 @@ export default {
         if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
 
         const data = await response.json();
-        this.searchResults = data.results || data;
+        this.searchResults = data.results || data || [];
 
-        // Extract IDs for the search-activated chart
         this.searchPaperIds = (this.searchResults || [])
           .map(r => r.id ?? r.paperId ?? r.PAPER_ID ?? r.PaperID)
           .filter(Boolean);
@@ -361,18 +639,20 @@ export default {
         this.searchInFlight = false;
       }
     },
+  },
 
-    returnToSearch() {
-      this.showResultsOnly = false;
-      this.searchResults = [];
-      this.searchQuery = "";
-      this.showLiveResults = false;
-      this.searchPaperIds = [];
-    },
+  async mounted() {
+    // initialize from localStorage
+    const val = localStorage.getItem('Isolate-Cluster-Papers');
+    this.isIsolateMode = val === 'true';
 
-    // placeholders to match bindings
-    handleZoomChange() {},
-    handleLevelChange() {}
+    // keep it in sync even if updated from other components
+    window.addEventListener('storage', this.syncIsolateFlag);
+
+    if (this.shouldShowSplash()) {
+      this.showSplash = true;
+      await this.fetchSplash();
+    }
   },
 
   setup() {
@@ -380,149 +660,67 @@ export default {
     const currentLevel = ref(0);
     const pointCount = ref(0);
     const zoomScale = ref(1);
-    
-    // keep signature; mark params used to satisfy ESLint if called elsewhere
-    const loadDataForLevel = async (level, bbox = null, clusterIds = []) => {
-      void bbox; void clusterIds;
-      currentLevel.value = level;
-    };
-
-    onMounted(() => {
-      loadDataForLevel(0);
-    });
 
     return {
       chartRef,
-      // chartData,
-      // loading,
       currentLevel,
       pointCount,
       zoomScale,
-      // DO NOT return handleZoomChange/handleLevelChange here to avoid dupe keys with methods
-      loadDataForLevel
     };
   },
 
   beforeUnmount() {
+    window.removeEventListener('storage', this.syncIsolateFlag);
+
     clearTimeout(this.liveSearchTimeout);
     this.liveAbortController?.abort?.();
     this.searchAbortController?.abort?.();
-  },
+  }
 };
 </script>
 
 <style>
-/* 🌌 Deep navy gradient background */
-html, body, #app {
-  margin: 0;
-  padding: 0;
-  height: 100%;
-  background: radial-gradient(1000px 600px at 20% 0%, #0b1220 0%, #0a1422 40%, #0a111a 100%) fixed;
-  font-family: 'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif;
-  color: #e6edf3;
-}
-/* ===== Intro overlay ===== */
-.intro-overlay{
-  position: fixed;
-  inset: 0;
-  z-index: 9999;
-  display: grid;
-  place-items: center;
-  /* dark, glossy backdrop that fits your theme */
-  background: radial-gradient(1200px 800px at 20% 0%, #0b1220 0%, #0a1422 45%, #0a111a 100%);
-  overflow: hidden;
-}
+/* Keep your existing global styles here.
+   NOTE: All splash-specific styles were moved to SplashCard.vue (scoped). */
 
-.intro-card{
-  text-align: center;
-  padding: 32px 28px;
-  border-radius: 18px;
-  width: min(680px, 92vw);
-  background: rgba(16, 22, 33, 0.72);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(255,255,255,0.08);
-  box-shadow: 0 20px 60px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.05);
+/* Example: about page styles (kept) */
+.about-view {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--bg-dark);
+  color: var(--text);
 }
-
-.intro-eyebrow{
-  letter-spacing: .2em;
-  text-transform: uppercase;
-  color: #9db4ff;
-  font-weight: 700;
-  margin-bottom: 10px;
-}
-
-.intro-h1{
-  margin: 0 0 22px 0;
-  font-size: clamp(28px, 5vw, 44px);
-  line-height: 1.1;
-  color: #eaf2ff;
-  font-weight: 800;
-}
-
-.intro-btn{
-  display: inline-flex;
+.about-header {
+  display: flex;
   align-items: center;
-  justify-content: center;
-  min-width: 180px;
-  height: 48px;
-  padding: 0 20px;
-  border-radius: 14px;
-  border: 1px solid rgba(0, 195, 255, 0.35);
-  background: linear-gradient(90deg, #0b64ff 0%, #00b7ff 100%);
-  color: #fff;
-  font-weight: 700;
-  letter-spacing: .3px;
-  cursor: pointer;
-  transition: transform .12s ease, box-shadow .18s ease, border-color .2s ease;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid rgba(255,255,255,0.06);
+  background: linear-gradient(180deg, rgba(37,45,69,0.25), rgba(17,21,33,0.35));
 }
-.intro-btn:hover{
-  transform: translateY(-1px);
-  box-shadow: 0 14px 30px rgba(0, 183, 255, 0.28);
+.about-header h2 { margin: 0; font-weight: 800; }
+.about-main {
+  max-width: 880px;
+  margin: 24px auto;
+  padding: 0 16px;
+  line-height: 1.7;
+  font-size: 18px;
 }
 
-/* ===== Slide-up transition ===== */
-.intro-slide-enter-active,
-.intro-slide-leave-active{
-  transition: transform .6s cubic-bezier(.2,.8,.2,1);
-  will-change: transform;
-}
-
-.intro-slide-enter-from,
-.intro-slide-leave-to{
-  transform: translateY(0);
-}
-
-/* When leaving (after clicking), slide the whole overlay up */
-.intro-slide-leave-to{
-  transform: translateY(-100%);
-}
-
-
-
-
-.chart-wrap { position: relative; width:100%; height:100%; }
- .deck-host  { position:absolute; inset:0 0 0 280px; } /* leave room for left rail */
- .left-rail  { position:absolute; left:0; top:0; bottom:0; width:280px; padding:16px; }
- .year-card  { background:#111826; border:1px solid #243146; border-radius:14px; padding:12px; }
- .year-row   { display:flex; justify-content:space-between; color:#cbd5e1; margin-bottom:8px; }
- .range-wrap { position:relative; display:flex; gap:8px; }
- .range-wrap input[type="range"] { width:100%; }
+/* Root/theme vars etc. */
 * { margin: 0; padding: 0; box-sizing: border-box; }
-
-:root{
-  --bg-dark:#0c1321;
-  --panel:rgba(10, 15, 27, 0.85);
-  --panel-border:rgba(255,255,255,.08);
-  --panel-soft:rgba(255,255,255,.04);
-  --text:#e6ebff;
-  --muted:#a9b7d9;
-  --brand:#3b82f6;
-  --brand-600:#2f6ee9;
-  --ring:rgba(59,130,246,.5);
+:root {
+  --bg-dark: #081328;
+  --panel: rgba(10, 15, 27, 0.85);
+  --panel-border: rgba(255, 255, 255, 0.08);
+  --panel-soft: rgba(255, 255, 255, 0.04);
+  --text: #e6ebff;
+  --muted: #a9b7d9;
+  --brand: #3b82f6;
+  --brand-600: #2f6ee9;
+  --ring: rgba(59, 130, 246, 0.5);
 }
-
 #app {
   font-family: Avenir, Helvetica, Arial, sans-serif;
   min-height: 100vh;
@@ -532,140 +730,160 @@ html, body, #app {
   color: var(--text);
 }
 
-/* keep the search header on top of everything (including the chart sidebar) */
-.search-section{
-  position: sticky;         /* stays pinned under the title */
-  top: 0;
-  z-index: 4000;            /* higher than the sidebar's 1500 */
+/* search bar styling (kept) */
+.search-container { display: flex; max-width: 500px; margin: 0 auto; gap: 20px; }
+.search-section { 
+  padding: 0px 2px 2px 2px; 
+  display: grid;
+  grid-template-columns: 1fr auto; /* first column grows, second fits content */
+  align-items: center;
+  gap: 10px;
 }
+.search-elev {
+  position: fixed;               /* stays centered even when scrolling */
+  top: 8%;
+  left: 50%;
+  transform: translate(-50%, -50%); /* perfect centering */
+  
+  background: #fff;
+  border-radius: 16px;
+  padding: 2px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
 
-/* live suggestions panel sits above the sticky section too */
-.live-results{
-  z-index: 4500;            /* ensure it always overlays the sidebar */
-  max-width: min(500px, calc(100% - 2rem));
+  z-index: 2000; 
+  width: 500px;
 }
-
-/* optional: on very small widths, let it use the full width */
-@media (max-width: 900px){
-  .live-results{
-    left: 1rem;             /* stop centering when screen is tiny */
-    right: 1rem;
-    transform: none;
-    width: auto;
-  }
+.search-bar.modern {
+  flex: 1;
+  padding: 2px 2px;
+  font-size: 16px;
+  border-radius: 14px;
+  border: 2px solid transparent;
+  outline: none;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
 }
-
-/* ===== Home / search ===== */
-.main-view { display:flex; flex-direction:column; min-height:100vh; }
-.app-title { text-align:center; margin: 28px 0 10px; font-weight:700; letter-spacing:2px; color:#dce6ff; }
-
-.search-section { position:relative; padding: 8px 16px 0; z-index: 10; }
-.search-container { display:flex; max-width:500px; margin:0 auto; gap:20px; }
-
-/* modern search styles */
-.search-elev{ background:#fff; border-radius:16px; padding:2px; box-shadow:0 4px 12px rgba(0,0,0,.15); }
-.search-bar.modern{
-  flex:1; padding:2px 2px; font-size:16px; border-radius:14px; border:2px solid transparent; outline:none;
-  transition: box-shadow .2s ease, border-color .2s ease;
+.search-bar.modern:focus { border-color: var(--brand); box-shadow: 0 0 0 0px var(--ring); }
+.search-button.modern {
+  min-width: 56px; height: 52px; padding: 0 16px; border-radius: 14px; border: 0;
+  background: var(--brand); font-size: 20px; transition: transform 0.06s ease;
 }
-.search-bar.modern:focus{ border-color:var(--brand); box-shadow:0 0 0 4px var(--ring); }
-.search-button.modern{
-  min-width:56px; height:52px; padding:0 16px; border-radius:14px; border:0; background:var(--brand); color:#fff; font-size:20px;
-  transition: transform .06s ease;
-}
-.search-button.modern:hover{ background:var(--brand-600); }
-.search-button.modern:active{ transform: translateY(1px) scale(.99); }
-.search-button.modern:disabled{ opacity:.7; cursor:not-allowed; }
+.search-button.modern:hover { background: var(--brand-600); }
+.search-button.modern:active { transform: translateY(1px) scale(0.99); }
+.search-button.modern:disabled { opacity: 0.7; cursor: not-allowed; }
 
-/* live suggestions dropdown */
-.live-results{
-  position:absolute; left:50%; transform:translateX(-50%);
-  width:min(900px, calc(100% - 2rem)); margin-top:10px;
-  backdrop-filter: blur(8px);
-  background: rgba(255,255,255,.96);
-  border-radius:14px; border:1px solid rgba(0,0,0,.06);
-  box-shadow: 0 18px 40px rgba(0,0,0,.18);
-  overflow:hidden; max-height:360px; overflow-y:auto;
-}
-.live-result-item{ padding:14px 16px; cursor:pointer; display:grid; gap:4px; transition: background .15s ease; }
-.live-result-item:hover{ background: rgba(0,0,0,.04); }
-.lri-title{ font-weight:700; color:#202635; letter-spacing:.2px; line-height:1.3; }
-.lri-meta{ font-size:12px; color:#5a6a86; }
-
-/* chart block on home — give it REAL height */
-.home-chart{
-  height: 72vh;           /* ensures DeckGL gets space */
-  min-height: 420px;
-  margin: 14px 16px 18px;
-  position: relative;
-  z-index: 1;
-}
-.home-chart > *{
+/* live suggestions dropdown (kept) */
+.live-results {
   position: absolute;
-  inset: 0;
+  left: 50%;
+  top:11%;
+  transform: translateX(-50%);
+  margin-top: 10px;
+  backdrop-filter: blur(8px);
+  background: rgba(253, 253, 253, 0.96);
+  border-radius: 14px;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.18);
+  max-height: 360px;
+  overflow-y: auto;
+  z-index: 4500;
+  max-width: min(500px, calc(100% - 2rem));
+  width:500px
 }
+.live-result-item { padding: 14px 16px; cursor: pointer; display: grid; gap: 4px; transition: background 0.15s ease; }
+.live-result-item:hover { background: rgba(0, 0, 0, 0.04); }
+.lri-title { font-weight: 700; color: #040302; letter-spacing: 0.2px; line-height: 1.3; }
 
-/* ===== Results view ===== */
-.results-view{ display:flex; flex-direction:column; height:100vh; overflow:hidden; }
-.results-header{
-  padding:14px 18px; display:flex; align-items:center; gap:16px;
-  background: linear-gradient(180deg, rgba(37,45,69,.25), rgba(17,21,33,.35));
-  border-bottom:1px solid rgba(255,255,255,.06);
-}
-.results-header h2{ margin:0; font-weight:800; letter-spacing:.3px; color:var(--text); }
+/* chart block on home */
+.home-chart { height: 72vh; min-height: 420px; margin: 14px 16px 18px; position: relative; z-index: 1; }
+.home-chart > * { position: absolute; inset: 0; }
 
-/* split layout */
-.results-layout{
-  flex:1; display:flex; min-height:0;
+/* Results view (kept) */
+.results-view { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+.results-header {
+  padding: 14px 18px; display: flex; align-items: center; gap: 16px;
+  background: linear-gradient(180deg, rgba(37, 45, 69, 0.25), rgba(17, 21, 33, 0.35));
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
-.results-list{
+.results-header h2 { margin: 0; font-weight: 800; letter-spacing: 0.3px; color: var(--text); }
+.results-layout { flex: 1; display: flex; min-height: 0; }
+.results-list {
   width: 30%; min-width: 280px; max-width: 520px;
-  border-right:1px solid rgba(255,255,255,.08);
-  padding: 12px 14px;
-  overflow-y:auto;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 12px 14px; overflow-y: auto;
 }
-.results-chart{
-  flex:1; position: relative; min-height: 0;
+.results-chart { flex: 1; position: relative; min-height: 0; }
+.results-chart > * { position: absolute; inset: 0; }
+
+.search-results { list-style: none; padding: 0; margin: 0; }
+.card-elev { box-shadow: 0 10px 24px rgba(0, 0, 0, 0.14); }
+.result-item {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  padding: 16px; margin-bottom: 14px;
+  transition: transform 0.25s ease, box-shadow 0.25s ease; transform-origin: center;
 }
-.results-chart > *{
-  position:absolute; inset:0;
+.result-item:hover {
+  transform: scale(1.08); z-index: 1000;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.25);
+  background-color: var(--hover-bg, rgba(255, 255, 255, 0.06));
+}
+.result-title { margin: 0 0 6px 0; color: var(--text); letter-spacing: 0.2px; }
+.result-meta { font-size: 13px; color: var(--muted); }
+.result-abstract { color: #d9e1ff; opacity: 0.9; line-height: 1.55; font-size: 14px; }
+
+/* Back button */
+.back-button {
+  padding: 14px 70px;
+  border: 1px solid rgba(0, 195, 255, 0.35);
+  background: linear-gradient(90deg, #0b64ff 0%, #00b7ff 100%);
+  color: #eaf4ff;
+  box-shadow: 0 10px 22px rgba(0, 153, 255, 0.22),
+              inset 0 1px 0 rgba(255,255,255,0.25);
+}
+.back-button:hover:not(:disabled),
+.back-button:focus-visible:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 16px 32px rgba(0, 183, 255, 0.28),
+              0 0 0 3px rgba(0, 183, 255, 0.18);
+  outline: none;
+}
+.back-button:active:not(:disabled) {
+  transform: translateY(0);
+  box-shadow: 0 8px 18px rgba(0, 153, 255, 0.22);
 }
 
-/* results list items */
-.search-results{ list-style:none; padding:0; margin:0; }
-.card-elev{ box-shadow: 0 10px 24px rgba(0,0,0,.14); }
-.result-item{
-  background: rgba(255,255,255,.06);
-  border: 1px solid rgba(255,255,255,.10);
-  border-radius:14px; padding:16px; margin-bottom:14px;
-  transition: transform .12s ease;
-}
-.result-item:hover{ transform: translateY(-2px); }
-.result-title{ margin:0 0 6px 0; color:var(--text); letter-spacing:.2px; }
-.result-row{ display:flex; flex-wrap:wrap; gap:10px 16px; margin-bottom:6px; }
-.result-meta{ font-size:13px; color:var(--muted); }
-.result-abstract{ color:#d9e1ff; opacity:.9; line-height:1.55; font-size:14px; }
-
-/* back button */
-.back-button{
-  background:none; border:1px solid rgba(255,255,255,.12); color:#9ab5ff;
-  font-size:14px; cursor:pointer; padding:8px 12px; border-radius:10px;
-  transition: background-color .2s, border-color .2s;
-}
-.back-button:hover{ background-color: rgba(255,255,255,.06); border-color: rgba(255,255,255,.18); }
-
-/* Loading and Error States */
+/* Loading + error banners */
 .loading-overlay {
-  position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+  position: fixed; inset: 0;
   background: rgba(255, 255, 255, 0.8);
-  display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 1000;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  z-index: 1000;
 }
 .loading-spinner {
-  padding: 20px; background: white; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+  padding: 20px; background: white; border-radius: 8px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
 }
 .error-message {
   position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
   background: #ffebee; color: #c62828; padding: 15px 25px; border-radius: 8px;
-  box-shadow: 0 2px 10px rgba(0,0,0,0.1); z-index: 1000;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1); z-index: 1000;
 }
+
+/* Year filter panel (kept) */
+.year-card {
+  position: fixed;
+  bottom: 100px;
+  left: 100px;
+  background: #9fb1c900;
+  border-radius: 14px;
+  padding: 12px 100px;
+  color: #e5e7eb;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
+  z-index: 1200;
+}
+.year-row { display: flex; justify-content: space-between; color: #cbd5e1; margin-bottom: 8px; }
+.range-wrap { position: relative; display: flex; gap: 8px; }
+.range-wrap input[type="range"] { width: 100%; }
+    
 </style>
