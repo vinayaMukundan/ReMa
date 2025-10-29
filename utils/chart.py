@@ -244,7 +244,7 @@ def main():
     ap = argparse.ArgumentParser(description="Generate ONE PNG chart for the whole dataset (all years).")
     ap.add_argument("--chart", choices=["stacked", "lines"], default="stacked", help="Chart type to render")
     ap.add_argument("--top-n", type=int, default=DEFAULT_TOP_N, help="Top N clusters to plot; rest go to 'Others'")
-    ap.add_argument("--outdir", default="./charts_out", help="Directory to save the image")
+    ap.add_argument("--outdir", default="front_end/src/assets", help="Directory to save the image")
     ap.add_argument("--width", type=float, default=DEFAULT_WIDTH, help="Figure width (inches)")
     ap.add_argument("--height", type=float, default=DEFAULT_HEIGHT, help="Figure height (inches)")
     ap.add_argument("--dpi", type=int, default=DEFAULT_DPI, help="Figure DPI")
@@ -260,7 +260,7 @@ def main():
     today = dt.datetime.utcnow().strftime("%Y-%m-%d")
     ensure_dir(os.path.join(args.outdir, today))
     base = f"{args.prefix}years_{y_min}-{y_max}_top{n_top}{'_withOthers' if has_others else ''}"
-    out_path = os.path.join(args.outdir, today, f"{args.chart}_{base}.png")
+    out_path = os.path.join(args.outdir, "publication_trend_chart.png")
 
     suffix = f"({y_min}–{y_max}, Top {n_top}{' + Others' if has_others else ''})"
     title = f"Publication Trends — {'Stacked by Cluster' if args.chart=='stacked' else 'Lines per Cluster'} {suffix}"
