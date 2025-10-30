@@ -8,9 +8,10 @@ Relabels all clusters with LLM (perform_labelling) after merge.
 
 from utils.data_loading import load_data
 from utils.umap_hdbsc import perform_clustering
-from utils.store_embeddings import upload_embeddings
+# from utils.store_embeddings import upload_embeddings
 from utils.reranking import perform_topic_modelling
-from utils.llm_labels import perform_labelling
+# from utils.llm_labels import perform_labelling
+from utils.mistral_llm import perform_labelling
 from utils.store_cluster import upload_cluster
 
 import time, logging
@@ -40,7 +41,7 @@ def main():
     logging.info("Fetching new abstracts...")
     embedding_model, emb_new, titles_new, docs_new, ids_new = load_data()
     logging.info(f"Embedding {len(emb_new)} new papers...")
-    upload_embeddings(embeddings=emb_new, paper_id=ids_new)
+    # upload_embeddings(embeddings=emb_new, paper_id=ids_new)
 
     # Combine old+new and recluster
     # OPTIONAL Force a band parameter: target_range=(120, 180)

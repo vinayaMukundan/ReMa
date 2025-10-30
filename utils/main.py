@@ -2,13 +2,14 @@
 Main entry point to run the full ReMa pipeline.
 Loads data, performs clustering, topic modeling, LLM-based labelling, uploads clusters, and runs evaluation.
 """
-from utils.eval_data_loading import load_data
+from utils.data_loading import load_data
 from utils.umap_hdbsc import perform_clustering
 from utils.reranking import perform_topic_modelling
 # from utils.llm_labels import perform_labelling
 from utils.mistral_llm import perform_labelling
 from utils.store_cluster import upload_cluster
 from evaluation import evaluate_pipeline
+import sys, os, subprocess
 
 def main():
     """
@@ -57,6 +58,7 @@ def main():
         save_json_path="./eval_out/evaluation_results.json",
         topic_labels=labels,
     )
+    print("Evaluation...DONE")
 
 
 if __name__ == "__main__":
