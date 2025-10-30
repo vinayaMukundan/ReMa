@@ -1,4 +1,4 @@
-// ---------- Stable 32-bit FNV-1a hash ----------
+//  Stable 32-bit FNV-1a hash
 function fnv1a(str) {
     let h = 2166136261 >>> 0;
     for (let i = 0; i < str.length; i++) {
@@ -8,7 +8,6 @@ function fnv1a(str) {
     return h >>> 0;
   }
   
-  // ---------- OKLCH/OKLab helpers ----------
   // OKLCH -> sRGB 0..255 (clamped)
   function oklchToSRGB255(L, C, hDeg) {
     const h = (hDeg % 360) * Math.PI / 180;
@@ -99,7 +98,7 @@ function fnv1a(str) {
     }
   }
   
-  // ---------- Append K new OKLCH colors ----------
+  //  Append K new OKLCH colors 
   function appendColors(k) {
     const { Lbands, Cbands } = COLOR_STATE;
     const golden = 137.508; // golden-angle increment
@@ -156,9 +155,6 @@ function fnv1a(str) {
     return -1;
   }
   
-  // ======================================================
-  // Public API
-  // ======================================================
   export function colorForClusterId(clusterId, alpha = 230) {
     if (COLOR_STATE.assigned.has(clusterId)) {
       const idx = COLOR_STATE.assigned.get(clusterId);

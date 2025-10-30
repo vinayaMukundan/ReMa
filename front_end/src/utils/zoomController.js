@@ -32,6 +32,7 @@ export class ZoomController {
     });
     this.container.appendChild(this.overlay);
 
+    //d3.js zoom function called here
     this.zoom = d3.zoom()
       .scaleExtent([0.1, 50])
       .on('zoom', (ev) => this._onZoom(ev));
@@ -48,7 +49,7 @@ export class ZoomController {
   setL0Data(rows) {
     this.l0Data = Array.isArray(rows) ? rows : [];
   }
-  //
+  //select the visible cluster ID
   visibleClusterIDs() {
     if (!this.l0Data.length) return [];
     const [minX, minY, maxX, maxY] = this.bboxData();
@@ -87,6 +88,7 @@ export class ZoomController {
 
     return { target: [cx, cy, 0], zoom };
   }
+  //used to resize the scales
   _resize() {
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
@@ -99,6 +101,7 @@ export class ZoomController {
       .translateExtent([[-B, -B], [w + B, h + B]])
     );
   }
+  //used to call when the user zoomin /out
   _onZoom(event) {
     this.transform = event.transform;
     const k = this.transform.k;

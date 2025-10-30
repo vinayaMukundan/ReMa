@@ -27,6 +27,7 @@ export class DataLoader {
     return data;
   }
 
+  //build url here
   buildUrl(level, bbox, clusterIDs, yearStart, yearEnd) {
     const params = new URLSearchParams();
     params.append('level', String(level));

@@ -60,9 +60,9 @@
         </div>
 
         <hr style="margin: 16px 0; border-color: #1b2231" />
-        <button class="ghost" @click="backToL0">Back to Map</button>
+        <button class="blue-btn" @click="backToL0">Back to Map</button>
         <hr style="margin: 16px 0; border-color: #1b2231" />
-        <!-- <button class="ghost" @click="openTrendChart">View Publication Trend Chart</button> -->
+        <!-- <button class="blue-btn" @click="openTrendChart">View Publication Trend Chart</button> -->
       </template>
 
       <template v-else>
@@ -116,7 +116,7 @@
             <a
               v-if="paperView.url"
               :href="paperView.url"
-              class="ghost"
+              class="blue-btn"
               target="_blank"
               rel="noopener"
             >
@@ -127,7 +127,7 @@
               Link not available
             </button>
 
-            <button v-if="!isSearchActive" class="ghost" @click="backToL0">
+            <button v-if="!isSearchActive" class="blue-btn" @click="backToL0">
               Back to Map
             </button>
           </div>
@@ -1012,9 +1012,9 @@ html, body, #app {
   background: linear-gradient(to right, rgba(255,255,255,0.06), rgba(255,255,255,0.02));
 }
 
-/* ====== Buttons (neon primary, glass ghost) ====== */
+/* ====== Buttons (neon primary, glass blue-btn) ====== */
 .primary,
-.ghost {
+.blue-btn {
   text-decoration: none;          /* kill underline */
   display: inline-flex;           /* center text inside */
   align-items: center;
@@ -1057,8 +1057,8 @@ html, body, #app {
 }
 .primary:disabled { opacity: 0.6; cursor: default; }
 
-/* Ghost — glass outline with hover fill */
-.ghost {
+/* blue-btn — glass outline with hover fill */
+.blue-btn {
   padding: 12px 14px;
   border: 1px solid rgba(0, 195, 255, 0.35);
   background: linear-gradient(90deg, #0b64ff 0%, #00b7ff 100%);
@@ -1067,8 +1067,8 @@ html, body, #app {
     0 10px 22px rgba(0, 153, 255, 0.22),
     inset 0 1px 0 rgba(255,255,255,0.25);
 }
-.ghost:hover:not(:disabled),
-.ghost:focus-visible:not(:disabled) {
+.blue-btn:hover:not(:disabled),
+.blue-btn:focus-visible:not(:disabled) {
   text-decoration: none;
 
   transform: translateY(-1px);
@@ -1077,7 +1077,7 @@ html, body, #app {
     0 0 0 3px rgba(0, 183, 255, 0.18);
   outline: none;
 }
-.ghost:active:not(:disabled) {
+.blue-btn:active:not(:disabled) {
   transform: translateY(0);
   box-shadow: 0 8px 18px rgba(0, 153, 255, 0.22);
 }
@@ -1130,7 +1130,7 @@ html, body, #app {
   background: linear-gradient(90deg, #0b64ff 0%, #00b7ff 100%);
   color: #eaf4ff;
 }
-.sb-btn.ghost { /* inherit .ghost look */
+.sb-btn.blue-btn { /* inherit .blue-btn look */
   border: 1px solid rgba(255,255,255,0.14);
   background: rgba(255,255,255,0.02);
   color: #cfe6ff;
@@ -1188,7 +1188,7 @@ html, body, #app {
   border: 2px solid rgba(16,22,33,0.8);
 }
 @media (prefers-reduced-motion: reduce) {
-  .sidebar, .primary, .ghost, .sb-btn { transition: none; }
+  .sidebar, .primary, .blue-btn, .sb-btn { transition: none; }
   .sb-skel .s-line { animation: none; }
 }
 

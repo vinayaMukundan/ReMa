@@ -3,9 +3,6 @@
   <div id="app">
 
     <!-- <RemaLogo v-if="!showResultsOnly && !showAboutPage" /> -->
-
-
-
     <!-- Splash (moved to component) -->
     <SplashCard
       :visible="showSplash"
