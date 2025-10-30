@@ -4,13 +4,13 @@ __pycache__/
 
 # macOS metadata
 .DS_Store
-
-# Virtual environments
-.venv/
-env/
-
-# Node.js
-ResearchMap/front end/node_modules/
-
-# Ignore Babel and frontend cache
-front_end/node_modules/.cache/
+# IDE / environment files
+.idea/
+.vscode/
+*.iml
+venv/
+__pycache__/
+# --- Frontend dependencies ---
+node_modules/
+front end/node_modules/
+**/node_modules/
