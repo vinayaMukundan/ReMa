@@ -46,11 +46,17 @@ def upload_cluster(topic_model, paper_ids, embeddings, topic_labels):
     for _, cluster in cluster_info.iterrows():
         tid = int(cluster["Topic"])
         cluster_id = generate_cluster_id()
+        if tid == -1:
+            cluster_name = "Outlier Cluster"
+        else:
+            cluster_name = llm_labels.get(
+                tid, clean_topic_labels(str(cluster.get("Name", "")) or f"Topic {tid}")
+            )
         cluster_map[cluster['Topic']] = {
             "clusterID": cluster_id,
             "keywords": cluster['Representation'],
             # "generatedName": clean_topic_labels(cluster['Name']), #for google-t5-models
-            "generatedName": llm_labels.get(tid, clean_topic_labels(str(cluster.get("Name", "")) or f"Topic {tid}")), #for Mistral:instruct
+            "generatedName": cluster_name,
             "paperIds": []
         }
 

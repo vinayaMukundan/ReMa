@@ -18,7 +18,10 @@ def _quality_scores(X20, labels):
 def _pick_target_range(n_docs: int):
     """Size-aware (K_min, K_max) target range for cluster count K."""
     if n_docs <= 10_000:
-        return 60, 120
+        if n_docs > 40:
+            return 40, 120
+        else:
+            return n_docs,120
     if n_docs <= 50_000:
         return 100, 180
     return 140, 220  # 50k–120k+
@@ -118,7 +121,7 @@ def perform_clustering_auto(
             sil, db = _quality_scores(emb2d, cl.labels_)
             if sil is not None and sil >= 0.30 and db <= 1.00:
                 return cl, reducer, emb2d  # hit target range
-            best = (cl, k, mcs)
+            # best = (cl, k, mcs)
 
         if k > K_max:
             # too many clusters so increase min_cluster_size
