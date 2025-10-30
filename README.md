@@ -3,9 +3,9 @@
 A powerful academic research mapping tool that clusters and visualizes scientific papers using state-of-the-art language models and unsupervised learning. ReMa provides an interactive interface to explore research topics spatially, identify key clusters, and access relevant literature.
 
  [Watch the Demo Video](./FoPra submission/ReMa UI Demo Video.MOV)
-<video src="./FoPra submission/ReMa UI Demo Video.MOV" controls width="600">
-  Your browser does not support the video tag.
-</video>
+##  Demo Video
+[![YouTube](https://youtu.be/9qAx2q1wJXM)](https://youtu.be/9qAx2q1wJXM)  
+Or download the offline demo: [ReMa UI Demo Video](./FoPra submission/ReMa UI Demo Video.MOV)
 ---
 
 ##  Table of Contents
