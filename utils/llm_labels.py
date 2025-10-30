@@ -22,4 +22,10 @@ def perform_labelling(topic_model, abstracts):
     end = time.time()
     print(f"Time taken to perform labelling:  + {end - start:.4f} seconds")
 
-    return topic_model
+    labels = {}
+    cluster_info = topic_model.get_topic_info()
+    for _, cluster in cluster_info.iterrows():
+        tid = int(cluster["Topic"])
+        labels[tid] = cluster["Name"]
+
+    return topic_model, labels
