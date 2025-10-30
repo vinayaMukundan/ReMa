@@ -11,7 +11,7 @@ REQ_FILE="requirements.txt"
 
 echo "🚀 Bootstrapping ResearchMap environment..."
 
-# --- 1️⃣  Verify Python version ---
+# --- 1  Verify Python version ---
 if ! command -v python3 &>/dev/null; then
     echo "❌ python3 not found. Please install Python $PY_VERSION first."
     exit 1
@@ -22,7 +22,7 @@ if [[ "$PY_ACTUAL" != *"$PY_VERSION"* ]]; then
     echo "⚠️  Warning: you are running $PY_ACTUAL, expected $PY_VERSION.x"
 fi
 
-# --- 2️⃣  Create or reuse virtual environment ---
+# --- 2  Create or reuse virtual environment ---
 if [ ! -d "$VENV_DIR" ]; then
     echo "📦 Creating virtual environment in '$VENV_DIR'..."
     python3 -m venv "$VENV_DIR"
@@ -30,12 +30,12 @@ else
     echo "✅ Reusing existing virtual environment '$VENV_DIR'."
 fi
 
-# --- 3️⃣  Activate venv ---
+# --- 3  Activate venv ---
 # shellcheck disable=SC1091
 source "$VENV_DIR/bin/activate"
 echo "🐍 Using $(python -V) from $(which python)"
 
-# --- 4️⃣  Upgrade pip and install dependencies ---
+# --- 4 Upgrade pip and install dependencies ---
 echo "⬆️  Upgrading pip..."
 pip install --upgrade pip setuptools wheel
 
@@ -47,7 +47,7 @@ else
     echo "⚠️  No requirements.txt found. Skipping dependency install."
 fi
 
-# --- 5️⃣  Summary ---
+# --- 5  Summary ---
 echo
 echo "✅ Environment ready!"
 echo "To activate manually later, run:"
