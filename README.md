@@ -161,9 +161,9 @@ npm run serve
 
 ##  Contributors
 
-- **Vinaya Mukundan** – Frontend (LoD UI & deck.gl visualization)  
-- **Rohan Jojy Cherian** – Backend + DB integration (Flask, pgvector)  
-- **Vinayak Biju** – ML pipeline (SBERT/UMAP/HDBSCAN/BERTopic + evaluation)
+- **Vinaya Mukundan** – 3810316
+- **Rohan Jojy Cherian** – 3869174
+- **Vinayak Biju** – 3844735
 
 ---
 
