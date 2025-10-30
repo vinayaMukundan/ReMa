@@ -122,7 +122,7 @@ CREATE EXTENSION vector;
 
 ```bash
 python utils/DataDownload.py
-python main.py
+python utils/main.py
 python utils/app.py
 ```
 
