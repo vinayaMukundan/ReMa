@@ -2,6 +2,10 @@
 
 A powerful academic research mapping tool that clusters and visualizes scientific papers using state-of-the-art language models and unsupervised learning. ReMa provides an interactive interface to explore research topics spatially, identify key clusters, and access relevant literature.
 
+ [Watch the Demo Video](./FoPra submission/ReMa UI Demo Video.MOV)
+<video src="./FoPra submission/ReMa UI Demo Video.MOV" controls width="600">
+  Your browser does not support the video tag.
+</video>
 ---
 
 ##  Table of Contents
@@ -124,6 +128,7 @@ CREATE EXTENSION vector;
 python utils/DataDownload.py
 python utils/main.py
 python utils/app.py
+python utils/chart.py
 ```
 
 **Script Descriptions:**
@@ -131,6 +136,7 @@ python utils/app.py
 - `DataDownload.py`: Pulls papers from Semantic Scholar and inserts into `PAPER`
 - `main.py`: Runs the full clustering + topic modeling pipeline
 - `app.py`: Launches the Flask API server (**keep it running!**)
+- `chart.py`: Generates Publication Trend chart (for UI)
 
 ---
 
